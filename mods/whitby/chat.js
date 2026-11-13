@@ -1033,9 +1033,14 @@ function ticks(line) {
   return out + line.slice(at);
 }
 
+// A table's row (|---|---|, ---|---) under its header. A bubble sized to its words leaves
+// a table almost no width, its columns a letter wide or none, so a reply with one fills the
+// chat's width.
+const TABLE = /^\s*\|?(\s*:?-+:?\s*\|)+\s*(:?-+:?\s*)?$/m;
+
 function reply(t, key, it) {
   return h_flex().w_full().justify_start().pr(64)
-    .child(v_flex().min_w(0).px(14).py(9).rounded(RADIUS).bg(bubble(t)).text_color(t.foreground).text_size(13.5)
+    .child(v_flex().min_w(0).when(TABLE.test(it.text ?? ""), (el) => el.flex_1()).px(14).py(9).rounded(RADIUS).bg(bubble(t)).text_color(t.foreground).text_size(13.5)
       .child(TextView.markdown(`chat-md-${key}`, breaks(it.text || " ")).selectable(true)));
 }
 
