@@ -222,6 +222,9 @@ const work = (feed) => (feed.work ??= new Map());
 
 function endTool(feed, id, status, output) {
   feed.work?.delete(id);
+  // A resumed subagent, listed under the call that started it, ends with the message that
+  // resumed it (see parse).
+  if (feed.resumes?.has(id)) feed.work?.delete(feed.resumes.get(id));
   const item = feed.tools.get(id);
   if (!item) return;
   item.status = status;
@@ -373,6 +376,16 @@ export const KINDS = {
             const stopper = feed.tools.get(b.tool_use_id);
             if (!b.is_error && stopper?.stops && feed.tasks?.has(stopper.stops)) endTool(feed, feed.tasks.get(stopper.stops), "stopped");
             endTool(feed, b.tool_use_id, b.is_error ? "failed" : "done", b.content);
+            // A message that resumes a subagent that had finished (SendMessage to a fork, say)
+            // sets it running again, under the call that started it, until a notification for
+            // either call (this run's comes under the message's). Not one from an earlier
+            // process, which went with it.
+            const resumed = !b.is_error && feed.tasks?.get(r?.resumedAgentId);
+            if (resumed && feed.tools.has(resumed) && !work(feed).has(resumed) && !(feed.startedAt && at && at < feed.startedAt)) {
+              const it = feed.tools.get(resumed);
+              work(feed).set(resumed, { id: resumed, type: "subagent", title: it.about || it.detail || it.name, detail: it.about ? it.detail : "", at });
+              (feed.resumes ??= new Map()).set(b.tool_use_id, resumed);
+            }
           }
         }
       } else if (e.type === "assistant") {
