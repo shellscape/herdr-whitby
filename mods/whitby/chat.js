@@ -4,7 +4,8 @@
 //
 // The agent still runs in its terminal. The chat reads the session its CLI writes (see
 // chat-agents.js), and the composer types into the terminal with `hc send`, as you would.
-// Stop is `hc interrupt`. An agent opens on its chat and stays there until you press the
+// Stop is `hc interrupt`; a message the agent gives back on a stop goes back in the reply
+// box (see stop). An agent opens on its chat and stays there until you press the
 // view key (cmd-`), which switches it to its terminal and back; Whitby never switches on
 // its own. A shell or an agent the chat can't read shows its terminal, having no chat.
 // Messages go only to an agent at its prompt or at work, never into one of its dialogs.
@@ -15,7 +16,7 @@ import { hc, exec, home, layout, run, notify, window, terminals, panes, pickFold
 import { palette, alpha, icon, stateOf, reportOf, ASKING, MODEL, EFFORT, STATE, TERMINAL } from "./kit.js";
 import { current, shownIn } from "./header.js";
 import { KINDS, kindOf, unlisted, fromAgent } from "./chat-agents.js";
-import { readDialog, answerKeys, screenTail, readPalette, readQueue, isCompacting, LINKS } from "./chat-screen.js";
+import { readDialog, answerKeys, screenTail, readPalette, readQueue, isCompacting, readInput, LINKS } from "./chat-screen.js";
 
 const MONO = "Geist Mono";
 // Whitby's corners: 4px on bubbles, cards and controls (only status dots are round).
@@ -145,6 +146,8 @@ export function initChat(v, cx) {
   v.queue = new Map();
   v.pending = new Map();
   v.flushing = new Set();
+  // The last message each agent was sent, by address, for a stop to give back (see stop).
+  v.sent = new Map();
   // What each agent that's starting or asking shows on its screen ({ dialog, tail }), the
   // ones being answered now, and the ones whose free-text option you picked: the composer
   // types your answer into that field.
@@ -619,14 +622,41 @@ function flush(v, address, cx) {
       const sent = v.pending.get(address) ?? [];
       sent.push({ text: m.text, at: Date.now() });
       v.pending.set(address, sent);
+      v.sent.set(address, m.text);
     }
     v.flushing.delete(address);
     cx.notify();
   });
 }
 
-function stop(address, cx) {
-  cx.spawn(async () => { await hc(["interrupt", address]).catch(() => {}); });
+// Stop: the agent's stop key. Claude Code stopped before it answers takes your message back
+// into its input, where the next message would be typed after it. So once the message you
+// sent shows there (a moment after the stop), it is cleared from the agent's input (ctrl+u
+// takes a line's text, then its line break) and put back in the reply box.
+function stop(v, address, kind, cx) {
+  cx.spawn(async (cx) => {
+    await hc(["interrupt", address]).catch(() => {});
+    const text = v.sent.get(address);
+    if (!KINDS[kind]?.restoresOnStop || !text) return;
+    const flat = (x) => x.replace(/\s+/g, "");
+    for (let i = 0; i < 10; i++) {
+      await cx.sleep(150);
+      const r = await hc(["read", address]).catch(() => null);
+      const input = r?.code === 0 ? readInput(r.stdout) : null;
+      if (!input?.join("").trim()) continue;
+      if (!flat(input.join("")).startsWith(flat(text).slice(0, 40))) return;
+      await lane(v, address, () => hc(["keys", address, ...Array(input.length * 2).fill("ctrl+u")])).catch(() => {});
+      v.sent.delete(address);
+      const st = v.inputs.get(address);
+      if (st) {
+        // Anything typed in the reply box since goes after it.
+        setText(st, st.value().trim() ? `${text}\n${st.value()}` : text);
+        v.typed.set(address, st.value());
+      }
+      cx.notify();
+      return;
+    }
+  });
 }
 
 // "Send now" on a message the agent holds while it works: its own key for that (Claude Code's
@@ -1448,10 +1478,10 @@ function sendButton(v, t, address, ready) {
     .child(icon("arrow-up", 16, ready ? t.solid_foreground : t.fade(0.8)));
 }
 
-function stopButton(t, address) {
+function stopButton(v, t, address, kind) {
   return div().id(`stop-${address}`).size(30).flex_none().flex().items_center().justify_center().rounded(RADIUS)
     .bg(t.foreground).cursor_pointer().hover((s) => s.opacity(0.85)).tooltip("Stop")
-    .on_click((_e, cx) => stop(address, cx))
+    .on_click((_e, cx) => stop(v, address, kind, cx))
     .child(div().size(10).rounded(1).bg(t.front));
 }
 
@@ -1522,7 +1552,7 @@ function composerArea(v, t, target, answering) {
         .when(!(v.typed.get(address) ?? ""), (el) => el.child(div().absolute().top(0).left(0).right(0).py(5).truncate()
           .text_size(13.5).text_color(t.placeholder).child(answeringByText(v, address) ? "Type your answer" : `Message ${KINDS[target.kind].name}`)))
         .child(st ? Textarea.new(st).w_full().py(5).bg(alpha(t.front, 0)).text_size(13.5).text_color(t.foreground) : div().h(30)))
-      .child(answering && !ready ? stopButton(t, address) : sendButton(v, t, address, ready)))
+      .child(answering && !ready ? stopButton(v, t, address, target.kind) : sendButton(v, t, address, ready)))
     .child(h_flex().w_full().max_w(COLUMN).mt(6).px(14).gap(12).items_center().justify_between().text_size(10.5).text_color(t.fade(0.85))
       .child(folderChip(v, t, target))
       .child(div().flex_none().child(slashShown(v, address) ? "↑↓ pick  ·  ⇥ complete  ·  ⏎ run" : "⏎ send  ·  ⇧⏎ new line")));

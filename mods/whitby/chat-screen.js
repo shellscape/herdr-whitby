@@ -193,3 +193,23 @@ export function readQueue(screen) {
 export function isCompacting(screen, line) {
   return (screen ?? "").split("\n").filter((l) => l.trim() && !l.startsWith("[hc]")).slice(-30).some((l) => line.test(l));
 }
+
+// What's in Claude Code's input, between the two rules at the foot of its screen: a line
+// each, the first after its "❯", the rest indented under it (a long line comes back as the
+// lines it wraps to). [""] when it's empty; null when no input shows (a dialog, say).
+//
+//   readInput(screen) → string[] | null
+const INPUT = /^❯ ?(.*)$/;
+
+export function readInput(screen) {
+  const lines = (screen ?? "").split("\n").filter((l) => !l.startsWith("[hc]")).map((l) => l.replace(/\s+$/, ""));
+  let i = lines.length - 1;
+  while (i >= 0 && !INPUT.test(lines[i])) i--;
+  if (i < 1 || !RULE.test(lines[i - 1])) return null;
+  const out = [lines[i].match(INPUT)[1]];
+  for (let j = i + 1; j < lines.length; j++) {
+    if (RULE.test(lines[j])) return out;
+    out.push(lines[j].replace(/^ {2}/, ""));
+  }
+  return null;
+}

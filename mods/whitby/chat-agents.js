@@ -290,6 +290,8 @@ export const KINDS = {
     wanted: (line) => line.includes('"type":"user"') || line.includes('"type":"assistant"') || line.includes('"type":"queued_command"'),
     // What takes the messages it holds while at work in at once: Claude Code's "send now".
     sendNow: ["ctrl+enter"],
+    // Stopped before it answers, it takes your message back into its input (see stop).
+    restoresOnStop: true,
     // While it compacts the conversation (for /compact, when it's full, or on its own while
     // idle before the prompt cache expires), its status line says so. Its transcript says
     // nothing until it's done.
