@@ -42,7 +42,8 @@ Version 0.1.0.
   A footer with your own Prev/Next keys, the agent's plan usage, and its tool, sub-agent count,
   CPU, memory and state.
 - **Plan usage.** On a Claude, Codex or Grok agent, the footer shows its account's limits as
-  thin bars: Claude's five-hour session over its weekly limit, and Codex's and Grok's as they
+  thin bars: Claude's five-hour session over its weekly limit (over its weekly Fable limit when
+  the agent runs Fable, in Whitby Chat, which reads the model), and Codex's and Grok's as they
   report them. Rest the pointer on them for a card with each one's share used and the time until
   it resets; Claude's card also shows its weekly Fable limit. A Grok team seat has no share to
   show, so it reads "Grok (Team) Cost: $41.91" with the session's tokens in its card, as Grok's

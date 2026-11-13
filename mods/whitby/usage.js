@@ -1,5 +1,6 @@
 // Plan usage for the agent in view, in the agent footer: thin bars for its limits (Claude's
-// five-hour session over its weekly limit; Codex's and Grok's as they report them), shown
+// five-hour session over its weekly limit, or over its model's own weekly limit when the
+// agent runs a model that has one, as Fable; Codex's and Grok's as they report them), shown
 // only while the pane runs that agent. Resting the pointer on them opens a card with each
 // one's share used and the time until it resets (for Claude, also its weekly Fable limit
 // when the plan has one). A Grok team seat has no share to show (its team manages its
@@ -61,10 +62,11 @@ async function claude(p) {
     { Authorization: `Bearer ${oauth.accessToken}`, "anthropic-beta": "oauth-2025-04-20" });
   const windows = [["Session", data?.five_hour], ["Weekly", data?.seven_day]]
     .map(([label, x]) => ({ label, used: num(x?.utilization), reset: parseTime(x?.resets_at) }));
-  // A model's own weekly limit (Fable's), for the card only: the footer keeps its two bars.
+  // A model's own weekly limit (Fable's): in the card, and in the footer for an agent that
+  // runs that model (see usage).
   const models = (Array.isArray(data?.limits) ? data.limits : [])
     .filter((x) => x?.kind === "weekly_scoped" && typeof x.scope?.model?.display_name === "string")
-    .map((x) => ({ label: `Weekly (${x.scope.model.display_name})`, used: num(x.percent), reset: parseTime(x.resets_at) }));
+    .map((x) => ({ label: `Weekly (${x.scope.model.display_name})`, model: x.scope.model.display_name, used: num(x.percent), reset: parseTime(x.resets_at) }));
   return { windows, models };
 }
 
@@ -367,8 +369,9 @@ function hover(v, on, cx, card) {
 }
 
 // The footer's usage for one account (see providerOf): its bars, or on a team seat the
-// cost of the session in view. Resting the pointer on it opens the card.
-export function usage(t, id, u = {}, session = null, v = {}) {
+// cost of the session in view. Resting the pointer on it opens the card. `model`: the
+// agent's, as Whitby Chat reads it ("Fable 5.2"), when known.
+export function usage(t, id, u = {}, session = null, v = {}, model = null) {
   const p = PROVIDERS[id];
   const text = details(p, u, session);
   const el = h_flex()
@@ -386,8 +389,12 @@ export function usage(t, id, u = {}, session = null, v = {}) {
     })
     .on_hover((on, cx) => hover(v, on, cx, { id, u, session }));
   if (u.team) return el.child(div().child(`${p.name} (Team)`)).child(div().child(`Cost: ${session ? dollars(session.cost) : "–"}`));
-  // Without figures yet, the bars are faint empty tracks.
-  const windows = u.windows ?? Array.from({ length: p.slots }, () => ({ used: 0 }));
+  // The bottom bar is the agent's model's own weekly limit when it has one ("Fable" for
+  // "Fable 5.2"), else the weekly limit for all models. Without figures yet, the bars are
+  // faint empty tracks.
+  const family = model?.split(" ")[0].toLowerCase();
+  const own = family && u.models?.find((m) => m.model.toLowerCase() === family);
+  const windows = !u.windows ? Array.from({ length: p.slots }, () => ({ used: 0 })) : own ? [u.windows[0], own] : u.windows;
   return el
     .child(div().child(p.name))
     .child(v_flex().w(72).gap(4).opacity(u.windows ? 1 : 0.5).children(windows.map((w) => bar(t, w.used, 6, alpha(t.footerMuted, 0.25)))));
