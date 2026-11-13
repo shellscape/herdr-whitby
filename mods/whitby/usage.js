@@ -16,7 +16,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, readTextFile, home, terminals, panes, openOverlay, closeOverlay, settings, window } from "herdr";
+import { exec, readTextFile, home, terminals, panes, openOverlay, closeOverlay, settings, window, shared, setShared } from "herdr";
 import { alpha, palette } from "./kit.js";
 
 const STALE = 120000;
@@ -142,6 +142,13 @@ export function providerOf(x) {
 // error in the card. Checks every 15s, so a new agent's account is read soon after it
 // starts; on a Grok team seat, each session's cost (v.sessions) is read every check.
 export function initUsage(v, cx) {
+  // A card a footer opened before the mod reloaded outlives it, with nothing left to close
+  // it: the new footer closes it (see OPEN_CARD).
+  const left = shared(OPEN_CARD);
+  if (left) {
+    closeOverlay(left);
+    setShared(OPEN_CARD, null);
+  }
   v.usage = {};
   v.sessions = {};
   const busy = {}, tried = {};
@@ -286,10 +293,24 @@ export function usageCard(card) {
       .when(!u.windows && !u.error, (el) => el.child(div().text_size(11.5).text_color(t.muted).child("Reading usage…"))));
 }
 
+// The open card's overlay id, kept where the footer of a reloaded mod finds it (see initUsage).
+const OPEN_CARD = "whitby.usageCard";
+
+// The card's own copy, as it starts (also when the mod reloads): a card the footer hasn't
+// recorded half a second on is one an earlier footer left open, so it closes itself.
+export function initCard(overlay, cx) {
+  cx.timer.after(500, () => {
+    if (overlay && shared(OPEN_CARD) !== overlay) closeOverlay(overlay);
+  });
+}
+
 function closeCard(v) {
   v.cardHover = false;
   v.cardGen = (v.cardGen ?? 0) + 1;
-  if (v.cardId) closeOverlay(v.cardId);
+  if (v.cardId) {
+    closeOverlay(v.cardId);
+    setShared(OPEN_CARD, null);
+  }
   v.cardId = null;
 }
 
@@ -332,6 +353,7 @@ function hover(v, on, cx, card) {
       at: { x: Math.max(0, v.cardBox.x - ROOM * z), y: Math.max(0, v.cardBox.y - (6 - ROOM + TALL) * z) },
       props: { part: "usage-card", card },
     });
+    setShared(OPEN_CARD, v.cardId);
     // A quick move off the bars can come without their hover-out, and nothing redraws the
     // footer when the window goes to the back: so while it is open, the card checks.
     const open = v.cardId;

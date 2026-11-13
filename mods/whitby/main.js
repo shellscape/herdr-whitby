@@ -12,7 +12,7 @@ import { header } from "./header.js";
 import { footer } from "./footer.js";
 import { initHome, home } from "./home.js";
 import { sampleStats } from "./kit.js";
-import { initUsage, usageCard } from "./usage.js";
+import { initUsage, initCard, usageCard } from "./usage.js";
 import { initChat, chat } from "./chat.js";
 import { toast } from "./toast.js";
 
@@ -23,6 +23,7 @@ export default class Whitby extends View {
     if (this.part === "rail") initRail(this, cx);
     if (this.part === "sidebar") initSidebar(this, cx);
     if (this.part === "footer") { sampleStats(this, cx); initUsage(this, cx); }
+    if (this.part === "usage-card") initCard(p.overlay, cx);
     if (this.part === "home") initHome(this);
     if (this.part === "chat") initChat(this, cx);
   }
