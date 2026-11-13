@@ -20,6 +20,8 @@ const RULE = /^\s*[─━═—–-]{6,}\s*$/;
 // bullets and your echoed message.
 const TRANSCRIPT = /^\s*[•⏺❯›>⎿]/;
 const FREE = /^(type something|other)\b/i;
+// Claude Code's tab bar over several questions asked at once: "←  ☐ Color  ☐ Size  ✔ Submit  →".
+const TABS = /^\s*←.*\bSubmit\s*→\s*$/;
 // Claude Code's questions can go on without you (its askUserQuestionTimeout setting): in
 // their last seconds a line under them counts down ("auto-continue in 12s · any key to stay").
 const AUTO = /\bauto-continue in (\d+)s\b/i;
@@ -34,6 +36,9 @@ export function readDialog(screen) {
   for (let i = lines.length - 1; i >= Math.max(0, lines.length - 12); i--) {
     if (FOOTER.test(lines[i])) { foot = i; break; }
   }
+  // Claude Code's review of several answers ("Ready to submit your answers?": Submit answers
+  // or Cancel) has no footer: under its questions' tab bar, the screen's end stands in.
+  if (foot < 0 && lines.some((l) => TABS.test(l))) foot = lines.length;
   if (foot < 0) return null;
   // The cursor nearest above the footer (your echoed message can carry the same marker).
   let cur = -1;
@@ -100,7 +105,7 @@ export function readDialog(screen) {
     else question.push(line.text);
   });
   const auto = lines.slice(foot + 1).map((line) => line.match(AUTO)).find(Boolean);
-  return { question: question.join("\n"), options, selected, esc: /\besc\b/i.test(lines[foot]), auto: auto ? Number(auto[1]) : null };
+  return { question: question.join("\n"), options, selected, esc: /\besc\b/i.test(lines[foot] ?? ""), auto: auto ? Number(auto[1]) : null };
 }
 
 // Words in agents' dialogs that are links in their terminal: the screen keeps the words
