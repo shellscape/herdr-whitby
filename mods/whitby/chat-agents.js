@@ -551,8 +551,9 @@ export const KINDS = {
     // process wrote each session: a terminal's is the newest its Codex wrote since the
     // terminal started. Without those logs (Codex in its shared daemon, or quiet for the two
     // days or so they last), it's the newest the Codex CLI started for you in the terminal's
-    // folder after the terminal started. (Two Codex terminals in one folder can't be told
-    // apart that way: each shows the newest.)
+    // folder after the terminal started, and not one the logs give to another Codex terminal.
+    // (Two Codex terminals in one folder that both run in the daemon can't be told apart
+    // that way: each shows the newest.)
     async find(info) {
       // Resumed (as a folder change does): its argv names the session.
       const argv = info.argv ?? [];
@@ -572,8 +573,15 @@ export const KINDS = {
         'for f in $(ls -t "$HOME"/.codex/sessions/*/*/*/rollout-*.jsonl 2>/dev/null | head -40); do ' + CODEX_META + "; done"]);
       const cwd = info.foreground?.cwd ?? info.cwd;
       const born = (info.created_ms ?? 0) - 60_000;
+      // The sessions the logs give to the other live Codex terminals' own processes.
+      const others = terminals().filter((k) => k.address !== info.address && k.state === "live" && /codex/i.test(`${k.program?.key ?? ""} ${k.agent ?? ""}`)
+        && Number.isInteger(k.foreground?.pid)).map((k) => `process_uuid like 'pid:${k.foreground.pid}:%'`);
+      const taken = !others.length ? [] : (await exec("/bin/sh", ["-c",
+        `sqlite3 -readonly "file:$HOME/.codex/logs_2.sqlite?mode=ro" "select distinct thread_id from logs where thread_id is not null and (${others.join(" or ")})" 2>/dev/null`])
+        .catch(() => ({ stdout: "" }))).stdout.split("\n").filter(Boolean);
       for (const { path, cwd: field } of codexOwn(r.stdout)) {
         if (field !== `"cwd":${JSON.stringify(cwd)}`) continue;
+        if (taken.some((id) => path.endsWith(`-${id}.jsonl`))) continue;
         const m = path.match(/rollout-(\d+)-(\d+)-(\d+)T(\d+)-(\d+)-(\d+)/);
         const started = m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : 0;
         if (started >= born) return path;
