@@ -174,6 +174,8 @@ export function initChat(v, cx) {
   v.lift = 0;
   v.viewH = 0;
   v.contentH = 0;
+  // Each agent's conversation height, as it was when you left it (see viewport).
+  v.heights = new Map();
   // The agent's slash-command menu, by agent (see syncSlash), and each agent's input taking
   // one thing at a time (see lane).
   v.slash = new Map();
@@ -1422,11 +1424,19 @@ function screenCard(v, t, address, name, tail) {
 // The conversation scrolls in a viewport of its own, kept on the newest message: it rests
 // on its bottom edge and the wheel lifts it. Short chats sit at the top, as Grok Bot's do.
 // While you read back, new messages don't move what you're reading, and "Latest" brings you
-// down again, as ⌘↓ does (⌘↑ goes to the top). While you read back, and as a chip opens or closes, the content holds its top
-// edge, so what's on screen stays put (on its bottom edge, it would jump for a frame, until
-// its new height came back).
+// down again, as ⌘↓ does (⌘↑ goes to the top). While you read back, and as a chip opens or
+// closes, the content holds its top edge, so what's on screen stays put (on its bottom edge,
+// it would jump for a frame, until its new height came back).
+// Switching agents, the chat starts from the height the agent's conversation had when you
+// left it: with none, it would sit at the top for a frame, oldest messages showing, then drop
+// to the newest. A conversation not yet measured stays hidden for that first frame.
 function viewport(v, t, address, body) {
-  if (v.viewOf !== address) { v.viewOf = address; v.lift = 0; v.contentH = 0; }
+  if (v.viewOf !== address) {
+    if (v.viewOf) v.heights.set(v.viewOf, v.contentH);
+    v.viewOf = address;
+    v.lift = 0;
+    v.contentH = v.heights.get(address) ?? 0;
+  }
   const room = Math.max(0, v.contentH - v.viewH);
   v.lift = Math.min(v.lift, room);
   const fits = !v.viewH || v.contentH <= v.viewH;
@@ -1439,6 +1449,7 @@ function viewport(v, t, address, body) {
     .when(fits, (el) => el.top(0))
     .when(!fits && keep, (el) => el.top(v.viewH + v.lift - v.contentH))
     .when(!fits && !keep, (el) => el.bottom(0))
+    .when(!v.contentH, (el) => el.opacity(0))
     .items_center()
     .px(24)
     .pt(14)
