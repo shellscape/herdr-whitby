@@ -190,15 +190,17 @@ export function initChat(v, cx) {
   } catch (err) {
     console.log(`whitby chat: slash keys: ${err}`);
   }
-  // ⌘↑ and ⌘↓: the top and the bottom of the conversation, wherever the chat has the
-  // keyboard, the reply box too (over the box's own: the start and end of your text).
+  // ⌘↑ and ⌘↓: the top and the bottom of the conversation; ⌃C: Stop, while the agent works
+  // (with words in the reply box too, where the button is Send). Wherever the chat has the
+  // keyboard, the reply box too (over the box's own ⌘↑ and ⌘↓: the start and end of your text).
   try {
     cx.bind_keys(["WhitbyChat", "WhitbyChat > Input"].flatMap((context) => [
       { keystroke: "cmd-up", action: "whitby_chat_top", context },
       { keystroke: "cmd-down", action: "whitby_chat_bottom", context },
+      { keystroke: "ctrl-c", action: "whitby_chat_stop", context },
     ]));
   } catch (err) {
-    console.log(`whitby chat: scroll keys: ${err}`);
+    console.log(`whitby chat: keys: ${err}`);
   }
   cx.timer.every(TICK, (cx) => tick(v, cx));
   tick(v, cx);
@@ -1609,20 +1611,22 @@ export function chat(v) {
   const empty = quiet ? [h_flex().w_full().justify_center().pt(40).text_size(12.5).text_color(t.muted)
     .child(feed.path ? "Nothing said yet." : `No conversation yet. Send ${name} a message.`)] : [];
   const body = [...said, ...empty, ...going, ...tail, ...(card ? [card] : [])];
-  const working = workList(v, t, address, feed);
+  const work = workList(v, t, address, feed);
   const queue = KINDS[target.kind].queue ? queueList(v, t, address) : null;
+  const working = p.status === "working" && !starting;
   return frame
     .key_context("WhitbyChat")
     .on_action("whitby_chat_top", (_e, cx) => { v.lift = Math.max(0, v.contentH - v.viewH); cx.notify(); })
     .on_action("whitby_chat_bottom", (_e, cx) => { v.lift = 0; cx.notify(); })
+    .on_action("whitby_chat_stop", (_e, cx) => { if (working) stop(v, address, target.kind, cx); })
     .track_focus(v.chatFocus)
     .on_key_down((e, cx) => typeIntoComposer(v, address, e, cx))
     .child(viewport(v, t, address, body))
-    .when(Boolean(working), (el) => el.child(v_flex().id(`working-${address}`).flex_none().items_center().px(24).pt(6)
-      .child(div().w_full().max_w(COLUMN).child(working))))
+    .when(Boolean(work), (el) => el.child(v_flex().id(`working-${address}`).flex_none().items_center().px(24).pt(6)
+      .child(div().w_full().max_w(COLUMN).child(work))))
     .when(Boolean(queue), (el) => el.child(v_flex().id(`queued-${address}`).flex_none().items_center().px(24).pt(6)
       .child(div().w_full().max_w(COLUMN).child(queue))))
     .when(slashShown(v, address), (el) => el.child(v_flex().id(`slash-${address}`).flex_none().items_center().px(24).pt(6)
       .child(div().w_full().max_w(COLUMN).child(slashMenu(v, t, address)))))
-    .child(composerArea(v, t, target, p.status === "working" && !starting));
+    .child(composerArea(v, t, target, working));
 }
