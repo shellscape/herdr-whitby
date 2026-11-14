@@ -190,6 +190,16 @@ export function initChat(v, cx) {
   } catch (err) {
     console.log(`whitby chat: slash keys: ${err}`);
   }
+  // ⌘↑ and ⌘↓: the top and the bottom of the conversation, wherever the chat has the
+  // keyboard, the reply box too (over the box's own: the start and end of your text).
+  try {
+    cx.bind_keys(["WhitbyChat", "WhitbyChat > Input"].flatMap((context) => [
+      { keystroke: "cmd-up", action: "whitby_chat_top", context },
+      { keystroke: "cmd-down", action: "whitby_chat_bottom", context },
+    ]));
+  } catch (err) {
+    console.log(`whitby chat: scroll keys: ${err}`);
+  }
   cx.timer.every(TICK, (cx) => tick(v, cx));
   tick(v, cx);
 }
@@ -1410,7 +1420,7 @@ function screenCard(v, t, address, name, tail) {
 // The conversation scrolls in a viewport of its own, kept on the newest message: it rests
 // on its bottom edge and the wheel lifts it. Short chats sit at the top, as Grok Bot's do.
 // While you read back, new messages don't move what you're reading, and "Latest" brings you
-// down again. While you read back, and as a chip opens or closes, the content holds its top
+// down again, as ⌘↓ does (⌘↑ goes to the top). While you read back, and as a chip opens or closes, the content holds its top
 // edge, so what's on screen stays put (on its bottom edge, it would jump for a frame, until
 // its new height came back).
 function viewport(v, t, address, body) {
@@ -1602,6 +1612,9 @@ export function chat(v) {
   const working = workList(v, t, address, feed);
   const queue = KINDS[target.kind].queue ? queueList(v, t, address) : null;
   return frame
+    .key_context("WhitbyChat")
+    .on_action("whitby_chat_top", (_e, cx) => { v.lift = Math.max(0, v.contentH - v.viewH); cx.notify(); })
+    .on_action("whitby_chat_bottom", (_e, cx) => { v.lift = 0; cx.notify(); })
     .track_focus(v.chatFocus)
     .on_key_down((e, cx) => typeIntoComposer(v, address, e, cx))
     .child(viewport(v, t, address, body))
