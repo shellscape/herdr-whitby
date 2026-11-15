@@ -141,7 +141,8 @@ agent you're on fills the rest of the window.
 - **Mod** `mods/whitby` (`place: "none"`):
   - `main.js` dispatches on `props().part`.
   - `kit.js`: palette, title cleanup, states, unread, sub-agents, CPU and memory.
-  - `sidebar.js` also switches the `work` stack with `layout.select` and marks read.
+  - `sidebar.js` also switches the `work` stack with `layout.select`, marks read, and moves a
+    dragged tab with `tab.move` (1 = first).
   - `bell.js` is drawn by `titlebar.js`.
   - `rail.js` exports the hover, press and tooltip helpers the bell uses.
 - **herdr API** used: `spaces`, `panes`, `terminals`, `agents`, `focused`, `layout`, `keys`,

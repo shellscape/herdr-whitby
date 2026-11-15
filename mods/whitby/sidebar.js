@@ -20,6 +20,10 @@ const ROW = 28, HEADER = 42, SECTION_GAP = 7, BODY_PAD = 5.25;
 // selection bar still run to the edge.
 const PAD = 8;
 
+// Dragging a row: how far a press moves before it lifts the row, how long the rows it
+// passes take to slide aside, and how long the lifted row takes to settle on release.
+const DRAG_START = 4, SLIDE = 150, SETTLE = 140;
+
 export function initSidebar(v, cx) {
   sampleStats(v, cx);
   listenForView(cx);
@@ -28,6 +32,12 @@ export function initSidebar(v, cx) {
   v.hover = null;
   v.hoverRow = null;
   v.hoverProject = null;
+  // A row being dragged and the press that may start it (see press), each tab row's place
+  // as last drawn, and the order a drop gave a space until Herdr reports it (see ordered).
+  v.drag = null;
+  v.press = null;
+  v.geo = new Map();
+  v.order = new Map();
   v.input = InputState.new({ placeholder: "Filter Projects" });
   v.input.on("change", (_e, cx) => {
     v.filter = v.input.value().trim().toLowerCase();
@@ -236,7 +246,8 @@ function row(v, t, space, tab, all, ts, selected, pos) {
     .text_color(selected ? t.foreground : t.muted)
     .hover((s) => s.bg(t.rowHover))
     .on_hover((on, cx) => { if (on) v.hoverRow = tab.id; else if (v.hoverRow === tab.id) v.hoverRow = null; cx.notify(); })
-    .on_click(() => go())
+    .on_click(() => { if (!v.drag) go(); })
+    .on_mouse_down("left", (e) => press(v, tab.id, e))
     .on_mouse_down("right", () => openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: tab.id, space: space.id } } }))
     .child(agentIcon(isAgent(tab, all) ? p : null, Boolean(p) && f?.pane === p.pane))
     .child(h_flex().w(14).flex_none().justify_center().items_center().child(statusMark(t, stateWithAsking(tab.status, p?.terminal, true, reportOf(p?.terminal, ts)))))
@@ -300,8 +311,128 @@ function section(v, t, space, sec, tabs, first, all, ts, pos) {
       .child(count));
   if (!open) return [header];
   const shown = space.tabs.find((tab) => tab.active);
-  const rows = tabs.flatMap((tab) => row(v, t, space, tab, all, ts, space.active && tab.id === shown?.id, pos));
+  // Each tab's rows (its own and its sub-agents'), where they start and how tall they are.
+  const blocks = tabs.map((tab) => {
+    const y = pos.y, before = pos.selected;
+    const selected = space.active && tab.id === shown?.id;
+    const els = row(v, t, space, tab, all, ts, selected, pos);
+    v.geo.set(tab.id, { sec: key, space: space.id, y, h: pos.y - y });
+    return { tab, y, h: pos.y - y, els, selected, holds: pos.selected !== before };
+  });
+  const rows = arrange(v, t, space, key, blocks, all, ts, pos);
   return [header, ...(rows.length ? rows : v.filter ? [] : [addRow(t, space, sec, pos)])];
+}
+
+// Dragging a tab's row reorders the tabs of its section (Herdr's tab.move). A press that
+// moves a few pixels lifts the row, with its sub-agents, and it follows the pointer within
+// its section; the rows it passes slide aside, and an outline holds the place it will land.
+// Releasing settles it there and moves the tab; leaving the list or scrolling puts it back.
+// A section of one, or the list while the filter hides rows, doesn't drag.
+function press(v, id, e) {
+  const g = v.geo.get(id);
+  if (v.filter || v.drag || !g || !e.local_position) return;
+  if ([...v.geo.values()].filter((x) => x.sec === g.sec).length < 2) return;
+  // Where the list's top is in the window, to turn the pointer into a place in the list.
+  v.press = { tab: id, sec: g.sec, space: g.space, startY: e.position.y, origin: e.position.y - e.local_position.y - g.y, grab: e.local_position.y };
+}
+
+function moveDrag(v, e, cx) {
+  const p = v.press;
+  if (!p || v.drag?.settling) return;
+  if (!v.drag && Math.abs(e.position.y - p.startY) < DRAG_START) return;
+  v.drag ??= { ...p };
+  v.drag.y = e.position.y - p.origin;
+  cx.notify();
+}
+
+function endDrag(v, cx, drop) {
+  v.press = null;
+  const d = v.drag;
+  if (!d || d.settling) return;
+  d.settling = true;
+  if (!drop) d.k = d.from;
+  cx.notify();
+  cx.timer.after(SETTLE, (cx) => {
+    if (drop && d.k !== d.from) moveTab(v, d);
+    v.drag = null;
+    cx.notify();
+  });
+}
+
+// Moves the tab to its new place in its space: before the row it landed above, else after
+// the last. The sidebar shows that order at once, until Herdr's own catches up.
+function moveTab(v, d) {
+  const space = spaces().find((s) => s.id === d.space);
+  if (!space || !d.rest.length) return;
+  const ids = ordered(v, space).map((tab) => tab.id).filter((id) => id !== d.tab);
+  const anchor = ids.indexOf(d.rest[Math.min(d.k, d.rest.length - 1)]);
+  if (anchor < 0) return;
+  const at = d.k < d.rest.length ? anchor : anchor + 1;
+  ids.splice(at, 0, d.tab);
+  v.order.set(space.id, { ids, until: Date.now() + 3000 });
+  run("tab.move", { id: d.tab, index: at + 1 });
+}
+
+// A space's tabs in the order a drop gave them, until Herdr reports that order (or a few
+// seconds pass: then it didn't take).
+function ordered(v, space) {
+  const o = v.order.get(space.id);
+  if (!o) return space.tabs;
+  const ids = space.tabs.map((tab) => tab.id);
+  if (Date.now() > o.until || ids.join() === o.ids.join()) { v.order.delete(space.id); return space.tabs; }
+  const rank = (tab) => { const i = o.ids.indexOf(tab.id); return i < 0 ? o.ids.length + ids.indexOf(tab.id) : i; };
+  return [...space.tabs].sort((a, b) => rank(a) - rank(b));
+}
+
+// A section's rows, each tab's in a block of its own. While one of its rows is dragged: the
+// lifted block's place is an outline, the others offset to where they go, sliding there,
+// and the lifted copy (see sidebar) follows the pointer.
+function arrange(v, t, space, key, blocks, all, ts, pos) {
+  const d = v.drag?.sec === key ? v.drag : null;
+  const from = d ? blocks.findIndex((b) => b.tab.id === d.tab) : -1;
+  if (from < 0) return blocks.map((b) => v_flex().id(`blk-${b.tab.id}`).flex_none().children(b.els));
+  const lifted = blocks[from];
+  const rest = blocks.filter((b) => b !== lifted);
+  const top = blocks[0].y;
+  const room = blocks.reduce((sum, b) => sum + b.h, 0);
+  // Where it lands: past each row whose middle the lifted row's middle has passed, counted
+  // as if the lifted row were out of the list. Settling, it's where it was dropped.
+  let k = 0, slot = top;
+  if (d.settling) {
+    k = d.k;
+    for (const b of rest.slice(0, k)) slot += b.h;
+  } else {
+    d.at = Math.max(top, Math.min(top + room - lifted.h, d.y - d.grab));
+    const middle = d.at + lifted.h / 2;
+    for (const b of rest) {
+      if (slot + b.h / 2 >= middle) break;
+      k++;
+      slot += b.h;
+    }
+  }
+  if (d.settling) d.at = slot;
+  Object.assign(d, { k, from, rest: rest.map((b) => b.tab.id) });
+  const shift = new Map([[lifted.tab.id, slot - lifted.y]]);
+  let y = top;
+  rest.forEach((b, j) => {
+    if (j === k) y += lifted.h;
+    shift.set(b.tab.id, y - b.y);
+    y += b.h;
+  });
+  // The selection bar goes with its row; the lifted copy carries its own.
+  const held = blocks.find((b) => b.holds);
+  if (held === lifted) pos.selected = null;
+  else if (held) pos.selected += shift.get(held.tab.id);
+  const copy = { y: 0, selected: null };
+  d.ghost = { els: row(v, t, space, lifted.tab, all, ts, lifted.selected, copy), bar: copy.selected };
+  const slide = { duration: SLIDE, easing: "ease-out" };
+  return blocks.map((b) => {
+    const el = v_flex().id(`blk-${b.tab.id}`).flex_none().relative().top(shift.get(b.tab.id)).transition("top", slide);
+    if (b !== lifted) return el.children(b.els);
+    return el
+      .child(div().absolute().top(2).bottom(2).left(PAD).right(6).rounded(3).bg(alpha(t.blue, 0.07)).border(1).border_color(alpha(t.blue, 0.5)))
+      .child(v_flex().opacity(0).children(b.els));
+  });
 }
 
 // Whitby's hover action on a project header (Reveal in Finder, on by default).
@@ -328,7 +459,7 @@ function reveal(v, t, space, all) {
 function project(v, t, space, all, ts, pos) {
   const open = !v.folded.has(space.id);
   const matches = (tab) => !v.filter || space.name.toLowerCase().includes(v.filter) || tabTitle(tab, all).toLowerCase().includes(v.filter);
-  const tabs = space.tabs.filter((tab) => !tab.settled && matches(tab));
+  const tabs = ordered(v, space).filter((tab) => !tab.settled && matches(tab));
   if (v.filter && !tabs.length && !space.name.toLowerCase().includes(v.filter)) return [];
   const working = space.tabs.some((tab) => tab.status === "working");
   pos.y += HEADER;
@@ -389,11 +520,23 @@ export function sidebar(v) {
   showHome(v, spaces().length === 0);
   showChat(v);
   markRead(ts);
+  v.geo = new Map();
+  if (v.drag) v.drag.ghost = null;
   const projects = spaces().flatMap((space) => project(v, t, space, all, ts, pos));
-  // Whitby's selection: one blue bar, 85% of the row tall, sliding between rows in 200ms.
-  const bar = pos.selected === null ? [] : [div().id("whitby-selection").absolute().left(-0.25).top(pos.selected + ROW * 0.075)
-    .w(3.5).h(ROW * 0.85).rounded_r(3.5).bg(t.blue).opacity(active ? 1 : 0.4)
-    .transition("top", { duration: 200, easing: "ease-in-out" })];
+  // A dragged row whose tab has gone, or whose section isn't showing, is let go.
+  const d = v.drag?.ghost ? v.drag : (v.drag = null);
+  // Whitby's selection: one blue bar, 85% of the row tall, sliding between rows in 200ms
+  // (with the rows, as a dragged row passes it).
+  const selectionBar = (id, top) => div().id(id).absolute().left(-0.25).top(top + ROW * 0.075).w(3.5).h(ROW * 0.85).rounded_r(3.5).bg(t.blue);
+  const bar = pos.selected === null ? [] : [selectionBar("whitby-selection", pos.selected).opacity(active ? 1 : 0.4)
+    .transition("top", d ? { duration: SLIDE, easing: "ease-out" } : { duration: 200, easing: "ease-in-out" })];
+  // The dragged row, lifted over the list. Its cover takes the pointer (a grabbing hand),
+  // so the copy's own row doesn't.
+  const ghost = !d ? [] : [v_flex().id("whitby-drag").absolute().left(0).right(0).top(d.at).bg(t.front).rounded(3).shadow_md()
+    .when(Boolean(d.settling), (el) => el.transition("top", { duration: SETTLE, easing: "ease-out" }))
+    .children(d.ghost.els)
+    .when(d.ghost.bar !== null, (el) => el.child(selectionBar("whitby-drag-selection", d.ghost.bar)))
+    .child(div().id("whitby-drag-cover").absolute().top(0).bottom(0).left(0).right(0).cursor_grabbing())];
   return v_flex()
     .id("whitby-sidebar")
     .size_full()
@@ -403,5 +546,9 @@ export function sidebar(v) {
       .child(icon("search", 14, t.muted))
       .child(filterField(t, Input.new(v.input).flex_1().min_w(0).py(4).px(4).bg(t.field).text_size(13).text_color(t.foreground))))
     .child(v_flex().id("projects").relative().flex_1().min_h(0).overflow_y_scrollbar()
-      .children([...projects, ...bar]));
+      .on_mouse_move((e, cx) => moveDrag(v, e, cx))
+      .on_mouse_up("left", (_e, cx) => endDrag(v, cx, true))
+      .on_hover((on, cx) => { if (!on) endDrag(v, cx, false); })
+      .on_scroll_wheel((_e, cx) => endDrag(v, cx, false))
+      .children([...projects, ...bar, ...ghost]));
 }

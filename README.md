@@ -20,7 +20,9 @@ Version 0.1.0.
   under **Agents** and **Terminals** with counts; hover the Agents count for how many are
   working. A **Filter Projects** field narrows the list. A
   `+` appears on a section's header when you hover it, and an empty section offers to add one.
-  The selected row gets a blue bar that slides from row to row.
+  The selected row gets a blue bar that slides from row to row. Drag a row to reorder its
+  section: it lifts with its sub-agents, the rows it passes slide aside, and an outline marks
+  where it lands. Dragging out of the list, or scrolling, puts it back.
 - **Status dots.** A pulsing green dot means working, green means running, blue means done
   (finished while you were away), grey means idle and light grey means stopped. Solid red is an
   error, pulsing red is blocked on an approval, and pulsing purple needs you (a question, a
