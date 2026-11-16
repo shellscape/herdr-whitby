@@ -192,15 +192,16 @@ export function initChat(v, cx) {
   } catch (err) {
     console.log(`whitby chat: slash keys: ${err}`);
   }
-  // ⌘↑ and ⌘↓: the top and the bottom of the conversation; ⌃C: Stop, while the agent works
-  // (with words in the reply box too, where the button is Send). Wherever the chat has the
-  // keyboard, the reply box too (over the box's own ⌘↑ and ⌘↓: the start and end of your text).
+  // ⌘↑ and ⌘↓: the top and the bottom of the conversation, except in the reply box, where
+  // they keep their own meaning (the start and end of your text). ⌃C: Stop, while the agent
+  // works, wherever the chat has the keyboard, the reply box too (with words in it, where the
+  // button is Send).
   try {
-    cx.bind_keys(["WhitbyChat", "WhitbyChat > Input"].flatMap((context) => [
-      { keystroke: "cmd-up", action: "whitby_chat_top", context },
-      { keystroke: "cmd-down", action: "whitby_chat_bottom", context },
-      { keystroke: "ctrl-c", action: "whitby_chat_stop", context },
-    ]));
+    cx.bind_keys([
+      { keystroke: "cmd-up", action: "whitby_chat_top", context: "WhitbyChat" },
+      { keystroke: "cmd-down", action: "whitby_chat_bottom", context: "WhitbyChat" },
+      ...["WhitbyChat", "WhitbyChat > Input"].map((context) => ({ keystroke: "ctrl-c", action: "whitby_chat_stop", context })),
+    ]);
   } catch (err) {
     console.log(`whitby chat: keys: ${err}`);
   }
