@@ -299,6 +299,9 @@ export const KINDS = {
     // idle before the prompt cache expires), its status line says so. Its transcript says
     // nothing until it's done.
     compacting: /^[^\s⏺❯]\s+Compacting conversation… \(\d[^)]*\)\s*$/,
+    // Its turn over while agents it started in the background still work, it waits on them,
+    // still at work, and its status line says so: "✻ Waiting for 1 background agent to finish".
+    waiting: /^[^\s⏺❯]\s+(Waiting for [^()]*background [^()]*to finish)/,
     // The session's transcript: ~/.claude/projects/<folder, non-alphanumerics as "-">/<session>.jsonl.
     async find(info) {
       return newest('"$HOME"/.claude/projects/*/"$1".jsonl', (await claudeSession(info))?.sessionId);

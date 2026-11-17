@@ -111,7 +111,7 @@ agent shows as a conversation in place of its terminal: your messages in blue on
 replies in grey on the left as markdown, and its tool calls and reasoning folded into short
 chips, one per kind of work: "Ran 2 commands", "Edited 3 files", "Reasoning". Click a chip for
 its calls, each with what it ran and a check, a spinner or a cross; click a call for its output.
-A call still running has its own chip, "Running · …". Three dots step across while it works.
+A call still running has its own chip, "Running · …". Three dots step across while it works; while Claude Code waits on background agents, a line in the middle says so instead.
 Every agent's chat is loaded in the background, so clicking one in the sidebar shows it at
 once, and the agent bar shows the agent's icon beside its name. A new agent shows a spinner
 while it starts. Type in the composer at the bottom: Enter sends, Shift+Enter starts a new line,

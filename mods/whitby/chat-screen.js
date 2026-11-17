@@ -199,6 +199,20 @@ export function isCompacting(screen, line) {
   return (screen ?? "").split("\n").filter((l) => l.trim() && !l.startsWith("[hc]")).slice(-30).some((l) => line.test(l));
 }
 
+// What a status line says, where one matches `line` (its first group): Claude Code's
+// "✻ Waiting for 1 background agent to finish" says "Waiting for 1 background agent to
+// finish". null when none shows.
+//
+//   statusWords(screen, line) → string | null
+export function statusWords(screen, line) {
+  const lines = (screen ?? "").split("\n").filter((l) => l.trim() && !l.startsWith("[hc]")).slice(-30);
+  for (const l of lines) {
+    const m = l.match(line);
+    if (m) return m[1];
+  }
+  return null;
+}
+
 // What's in Claude Code's input, between the two rules at the foot of its screen: a line
 // each, the first after its "❯", the rest indented under it (a long line comes back as the
 // lines it wraps to). [""] when it's empty; null when no input shows (a dialog, say).
