@@ -610,6 +610,9 @@ function send(v, address, text, cx) {
   cx.notify();
 }
 
+// A slash command, with or without words after it; not a path (/Users/...).
+const COMMAND = /^\/[A-Za-z][\w:-]*(\s|$)/;
+
 // Types the queued messages into the agent's terminal, oldest first, as if you had, while
 // it's ready (READY): never into one of its dialogs. `hc send --if` refuses if its state
 // changed on the way; the message then waits for the next try, three at most.
@@ -634,9 +637,14 @@ function flush(v, address, cx) {
         notify({ title: "Couldn't send the message", body: (r.stderr || r.stdout).trim().split("\n").pop() || `hc send exited ${r.code}`, level: "error" });
         continue;
       }
-      const sent = v.pending.get(address) ?? [];
-      sent.push({ text: m.text, at: Date.now() });
-      v.pending.set(address, sent);
+      // A command (/new, /model opus) never shows in the session as a message from you: the
+      // agent files it as the command it ran (/new as /clear), drawn as a note. So it isn't
+      // kept on screen waiting for it (see outgoing).
+      if (!COMMAND.test(m.text)) {
+        const sent = v.pending.get(address) ?? [];
+        sent.push({ text: m.text, at: Date.now() });
+        v.pending.set(address, sent);
+      }
       v.sent.set(address, m.text);
     }
     v.flushing.delete(address);
