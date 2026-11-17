@@ -115,7 +115,7 @@ A call still running has its own chip, "Running · …". Three dots step across 
 Every agent's chat is loaded in the background, so clicking one in the sidebar shows it at
 once, and the agent bar shows the agent's icon beside its name. A new agent shows a spinner
 while it starts. Type in the composer at the bottom: Enter sends, Shift+Enter starts a new line,
-and while the agent works the button stops it, as `ctrl-c` does. `cmd-↑` goes to the top of the conversation and
+and while the agent works the button stops it, as `ctrl-c` does, and puts your message back in the composer (Claude Code's only if it hadn't started answering). `cmd-↑` goes to the top of the conversation and
 `cmd-↓` back to the bottom; in the composer they move the cursor to the start and end of your text. A message to an agent that is starting, or
 asking something in its terminal, is queued: it shows faded, marked "Queued until Claude is
 ready", and goes as soon as the agent is. Under it is the folder the agent works in, by name, with the

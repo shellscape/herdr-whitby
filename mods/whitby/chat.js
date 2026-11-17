@@ -4,11 +4,11 @@
 //
 // The agent still runs in its terminal. The chat reads the session its CLI writes (see
 // chat-agents.js), and the composer types into the terminal with `hc send`, as you would.
-// Stop is `hc interrupt`; a message the agent gives back on a stop goes back in the reply
-// box (see stop). An agent opens on its chat and stays there until you press the
-// view key (cmd-`), which switches it to its terminal and back; Whitby never switches on
-// its own. A shell or an agent the chat can't read shows its terminal, having no chat.
-// Messages go only to an agent at its prompt or at work, never into one of its dialogs.
+// Stop is `hc interrupt`; the message it stopped goes back in the reply box (see stop). An
+// agent opens on its chat and stays there until you press the view key (cmd-`), which
+// switches it to its terminal and back; Whitby never switches on its own. A shell or an
+// agent the chat can't read shows its terminal, having no chat. Messages go only to an
+// agent at its prompt or at work, never into one of its dialogs.
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView } from "gpui-base";
@@ -652,15 +652,22 @@ function flush(v, address, cx) {
   });
 }
 
-// Stop: the agent's stop key. Claude Code stopped before it answers takes your message back
-// into its input, where the next message would be typed after it. So once the message you
-// sent shows there (a moment after the stop), it is cleared from the agent's input (ctrl+u
-// takes a line's text, then its line break) and put back in the reply box.
+// Stop: the agent's stop key. Codex keeps nothing of the message it was on: it goes straight
+// back in the reply box. Claude Code stopped before it answers takes your message back into
+// its input, where the next message would be typed after it. So once the message you sent
+// shows there (a moment after the stop), it is cleared from the agent's input (ctrl+u takes
+// a line's text, then its line break) and put back in the reply box.
 function stop(v, address, kind, cx) {
   cx.spawn(async (cx) => {
     await hc(["interrupt", address]).catch(() => {});
     const text = v.sent.get(address);
-    if (!KINDS[kind]?.restoresOnStop || !text) return;
+    if (!text) return;
+    if (KINDS[kind]?.dropsOnStop) {
+      giveBack(v, address, text);
+      cx.notify();
+      return;
+    }
+    if (!KINDS[kind]?.restoresOnStop) return;
     const flat = (x) => x.replace(/\s+/g, "");
     for (let i = 0; i < 10; i++) {
       await cx.sleep(150);
@@ -669,17 +676,20 @@ function stop(v, address, kind, cx) {
       if (!input?.join("").trim()) continue;
       if (!flat(input.join("")).startsWith(flat(text).slice(0, 40))) return;
       await lane(v, address, () => hc(["keys", address, ...Array(input.length * 2).fill("ctrl+u")])).catch(() => {});
-      v.sent.delete(address);
-      const st = v.inputs.get(address);
-      if (st) {
-        // Anything typed in the reply box since goes after it.
-        setText(st, st.value().trim() ? `${text}\n${st.value()}` : text);
-        v.typed.set(address, st.value());
-      }
+      giveBack(v, address, text);
       cx.notify();
       return;
     }
   });
+}
+
+// A stopped message back in the reply box, anything typed there since after it.
+function giveBack(v, address, text) {
+  v.sent.delete(address);
+  const st = v.inputs.get(address);
+  if (!st) return;
+  setText(st, st.value().trim() ? `${text}\n${st.value()}` : text);
+  v.typed.set(address, st.value());
 }
 
 // "Send now" on a message the agent holds while it works: its own key for that (Claude Code's

@@ -565,6 +565,8 @@ export const KINDS = {
     // While it compacts the conversation, its status line says so. Its rollout says nothing
     // until it's done.
     compacting: /^•\s+Compacting context \(\d[^)]*\)\s*$/,
+    // Stopped, it keeps nothing of your message, not even in its input (see stop).
+    dropsOnStop: true,
     // Codex writes ~/.codex/sessions/<y>/<m>/<d>/rollout-<time>-<id>.jsonl, and logs which
     // process wrote each session: a terminal's is the newest its Codex wrote since the
     // terminal started. Without those logs (Codex in its shared daemon, or quiet for the two
