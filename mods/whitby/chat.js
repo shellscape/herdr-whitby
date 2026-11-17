@@ -16,7 +16,7 @@ import { hc, exec, home, layout, run, notify, window, terminals, panes, pickFold
 import { palette, alpha, icon, stateOf, reportOf, ASKING, MODEL, EFFORT, STATE, TERMINAL } from "./kit.js";
 import { current, shownIn } from "./header.js";
 import { KINDS, kindOf, unlisted, fromAgent } from "./chat-agents.js";
-import { readDialog, answerKeys, screenTail, readPalette, readQueue, isCompacting, statusWords, readInput, LINKS } from "./chat-screen.js";
+import { readDialog, answerKeys, screenTail, readPalette, readQueue, isCompacting, readInput, LINKS } from "./chat-screen.js";
 
 const MONO = "Geist Mono";
 // Whitby's corners: 4px on bubbles, cards and controls (only status dots are round).
@@ -47,7 +47,7 @@ const SCREEN = 500, SCREEN_BACKGROUND = 2000;
 // long after opening it there (it was folded) before trying again.
 const QUEUE_READ = 500, QUEUE_IDLE = 2000, QUEUE_OPEN = 5000;
 // How often the shown agent's status line is read while it works, for whether it's
-// compacting its context or waiting on background agents (see KINDS' compacting, waiting).
+// compacting its context (see KINDS' compacting).
 const COMPACT_READ = 1000;
 // How long an answered prompt's card waits for its agent to report back.
 const ANSWER_HOLD = 20_000;
@@ -169,8 +169,7 @@ export function initChat(v, cx) {
   v.agentQueues = new Map();
   v.queueShut = new Set();
   v.pushing = new Map();
-  // What the status line of each agent at work says, by address: whether it's compacting its
-  // context (on), and what it waits on once its turn is over (waiting, see readCompacting).
+  // Agents at work that their status line says are compacting their context, by address.
   v.compacting = new Map();
   v.lift = 0;
   v.viewH = 0;
@@ -370,18 +369,15 @@ function readAgentQueue(v, address, cx) {
   });
 }
 
-// Reads the status line of an agent at work, for whether it's compacting its context, or
-// waiting on agents it started in the background (Claude Code's "Waiting for 1 background
-// agent to finish"), which the chat shows as a note, not as an answer coming.
+// Reads the status line of an agent at work, for whether it's compacting its context.
 function readCompacting(v, address, kind, cx) {
   const before = v.compacting.get(address);
   v.compacting.set(address, { ...before, reading: true });
   cx.spawn(async (cx) => {
     const r = await hc(["read", address]).catch(() => ({ code: 1, stdout: "" }));
     const on = r.code === 0 && isCompacting(r.stdout, KINDS[kind].compacting);
-    const waiting = r.code === 0 && KINDS[kind].waiting ? statusWords(r.stdout, KINDS[kind].waiting) : null;
-    v.compacting.set(address, { on, waiting, readAt: Date.now(), reading: false });
-    if ((Boolean(before?.on) !== on || (before?.waiting ?? null) !== waiting) && chatTarget()?.address === address) cx.notify();
+    v.compacting.set(address, { on, readAt: Date.now(), reading: false });
+    if (Boolean(before?.on) !== on && chatTarget()?.address === address) cx.notify();
   });
 }
 
@@ -1612,7 +1608,8 @@ export function chat(v) {
   // The chat stays put whatever the agent does. Below the conversation: a spinner while the
   // agent starts or its session loads, a line when it waits on its terminal (a question or
   // an approval), the dots while it answers (a spinner while it compacts its context:
-  // Claude Code does that on its own, even idle; a note while it waits on background agents). An agent at work before anyone has said
+  // Claude Code does that on its own, even idle; a note while its turn is over but it waits
+  // on subagents it left running). An agent at work before anyone has said
   // anything to it is still starting (Codex reports working while it sets up).
   // Anything said or done (or earlier messages the chat didn't load) means it has started.
   const asked = Boolean(going.length) || Boolean(feed?.cut) || Boolean(feed?.items.some((it) => it.kind === "user" || it.kind === "text" || it.kind === "tool"));
@@ -1622,7 +1619,6 @@ export function chat(v) {
   // back from the terminal). It scrolls with the conversation, so a long one can be read.
   const screen = !READY.has(p.status) ? v.screens.get(address) : null;
   const held = !READY.has(p.status) ? v.answered.get(address)?.dialog : null;
-  const statusLine = v.compacting.get(address);
   const card = v.freeText.has(address) ? null
     : screen?.dialog ? dialogCard(v, t, address, name, screen.dialog, p.status)
     : held ? dialogCard(v, t, address, name, held, p.status)
@@ -1631,8 +1627,9 @@ export function chat(v) {
   const tail = card ? []
     : starting || p.status === "blocked" ? [loading(t, starting ? `Starting ${name}…` : `${name} is asking something…`)]
     : !feed?.loaded ? [loading(t, "Loading the conversation…")]
-    : p.status === "working" ? [feed?.compacting || statusLine?.on ? loading(t, "Compacting context…")
-      : statusLine?.waiting ? note(t, { text: statusLine.waiting }, "waiting") : typing(t)] : [];
+    : p.status === "working" ? [feed?.compacting || v.compacting.get(address)?.on ? loading(t, "Compacting context…")
+      : feed?.waitingOn ? note(t, { text: `Waiting for ${feed.waitingOn} background agent${feed.waitingOn === 1 ? "" : "s"} to finish` }, "waiting")
+      : typing(t)] : [];
   const quiet = feed?.loaded && !said.length && !going.length && !tail.length && !card;
   const empty = quiet ? [h_flex().w_full().justify_center().pt(40).text_size(12.5).text_color(t.muted)
     .child(feed.path ? "Nothing said yet." : `No conversation yet. Send ${name} a message.`)] : [];

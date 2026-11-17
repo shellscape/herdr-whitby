@@ -267,6 +267,16 @@ function claudeUser(feed, text, at) {
     if (/ is waiting on its own background work$/.test(tag("summary") ?? "")) return;
     const status = tag("status");
     const id = tag("tool-use-id") ?? feed.tasks?.get(tag("task-id"));
+    // A finished subagent you resumed from its own view runs again (its notice says so, with
+    // no status), listed again until its next notification. Not one from an earlier process,
+    // which went with it.
+    if (!status && / was resumed by the user$/.test(tag("summary") ?? "")) {
+      const it = id && feed.tools.get(id);
+      if (it && !work(feed).has(id) && !(feed.startedAt && at && at < feed.startedAt)) {
+        work(feed).set(id, { id, type: "subagent", title: it.about || it.detail || it.name, detail: it.about ? it.detail : "", at });
+      }
+      return void push(feed, { kind: "note", text: tag("summary") });
+    }
     endTool(feed, id, status === "failed" ? "failed" : status === "killed" ? "stopped" : "done", tag("result") ?? tag("summary"));
     return void push(feed, { kind: "note", text: tag("summary") || "Background task finished" });
   }
@@ -290,7 +300,7 @@ export const KINDS = {
     glyph: ICON("clawd"),
     tint: () => "#d97757",
     is: (p) => p?.program?.key === "claude" || p?.app === "claude-code",
-    wanted: (line) => line.includes('"type":"user"') || line.includes('"type":"assistant"') || line.includes('"type":"queued_command"'),
+    wanted: (line) => line.includes('"type":"user"') || line.includes('"type":"assistant"') || line.includes('"type":"queued_command"') || line.includes('"subtype":"turn_duration"'),
     // What takes the messages it holds while at work in at once: Claude Code's "send now".
     sendNow: ["ctrl+enter"],
     // Stopped before it answers, it takes your message back into its input (see stop).
@@ -299,9 +309,6 @@ export const KINDS = {
     // idle before the prompt cache expires), its status line says so. Its transcript says
     // nothing until it's done.
     compacting: /^[^\s⏺❯]\s+Compacting conversation… \(\d[^)]*\)\s*$/,
-    // Its turn over while agents it started in the background still work, it waits on them,
-    // still at work, and its status line says so: "✻ Waiting for 1 background agent to finish".
-    waiting: /^[^\s⏺❯]\s+(Waiting for [^()]*background [^()]*to finish)/,
     // The session's transcript: ~/.claude/projects/<folder, non-alphanumerics as "-">/<session>.jsonl.
     async find(info) {
       return newest('"$HOME"/.claude/projects/*/"$1".jsonl', (await claudeSession(info))?.sessionId);
@@ -335,6 +342,14 @@ export const KINDS = {
     parse(e, feed) {
       // A subagent's own turns: its parent's tool card stands for it.
       if (e.isSidechain) return;
+      // A turn's end, with how many subagents it left running: Claude Code then waits on
+      // them, still at work ("Waiting for 1 background agent to finish"), until one tells it
+      // something or you do, and its next turn starts.
+      if (e.type === "system") {
+        if (e.subtype === "turn_duration") feed.waitingOn = e.pendingBackgroundAgentCount ?? 0;
+        return;
+      }
+      if (e.type === "user" || e.type === "assistant" || e.attachment?.type === "queued_command") feed.waitingOn = 0;
       const at = stamp(e.timestamp);
       const content = e.message?.content;
       // What Claude Code took in mid-turn, filed as a queued command, not a user turn: a
