@@ -115,7 +115,8 @@ A call still running has its own chip, "Running · …". Three dots step across 
 Above the reply box, a list shows the work it has running: its subagents and background
 commands, and the agents it started as terminals of their own (`hc run`) while they work.
 Every agent's chat is loaded in the background, so clicking one in the sidebar shows it at
-once, and the agent bar shows the agent's icon beside its name. A new agent shows a spinner
+once, and the agent bar shows the agent's icon beside its name, and the model and effort it
+runs as soon as it has started (before your first message, as its own screen shows them). A new agent shows a spinner
 while it starts. Type in the composer at the bottom: Enter sends, Shift+Enter starts a new line,
 and while the agent works the button stops it, as `ctrl-c` does, and puts your message back in the composer (Claude Code's only if it hadn't started answering). `cmd-↑` goes to the top of the conversation and
 `cmd-↓` back to the bottom; in the composer they move the cursor to the start and end of your text. A message to an agent that is starting, or

@@ -36,6 +36,9 @@ const SUBAGENTS = 2000;
 // How often an agent's reasoning effort is read, where its session file doesn't say it
 // (see KINDS.grok.effort).
 const EFFORT_READ = 2000;
+// How often an agent's screen is read for its model while it has no session file (see
+// KINDS.claude.screenModel).
+const MODEL_READ = 2000;
 // How often the agent's slash-command menu is read again while it shows (see syncSlash).
 const SLASH_READ = 300;
 // How long after a chip opens or closes the chat holds what's on screen (see viewport).
@@ -223,7 +226,7 @@ function bytes(s) {
 }
 
 function newFeed(kind) {
-  return { kind, path: null, startedAt: 0, stale: null, freshAt: 0, foundAt: 0, readAt: 0, offset: 0, items: [], tools: new Map(), work: new Map(), agents: new Map(), agentsAt: 0, effortAt: 0, reading: false, loaded: false, cut: false, compacting: false };
+  return { kind, path: null, startedAt: 0, stale: null, freshAt: 0, foundAt: 0, readAt: 0, offset: 0, items: [], tools: new Map(), work: new Map(), agents: new Map(), agentsAt: 0, effortAt: 0, screenAt: 0, reading: false, loaded: false, cut: false, compacting: false };
 }
 
 // Every chat agent in the window: each pane's, and a sub-agent shown in one.
@@ -303,13 +306,15 @@ function tick(v, cx) {
   shareModels(v);
 }
 
-// Shares the model each agent runs and its reasoning effort, as its session says (see kit.js
-// MODEL and EFFORT), for the header. Writes only when that changes.
+// Shares the model each agent runs and its reasoning effort, as its session says, else as its
+// screen does until it has a reply that says (see kit.js MODEL and EFFORT), for the header.
+// Writes only when that changes.
 function shareModels(v) {
   const models = {}, efforts = {};
   for (const [address, feed] of v.feeds) {
-    if (feed.model) models[address] = feed.model;
-    if (feed.effort) efforts[address] = feed.effort;
+    const { model, effort } = feed.model ? feed : feed.onScreen ?? {};
+    if (model) models[address] = model;
+    if (effort) efforts[address] = effort;
   }
   const key = (m) => JSON.stringify(Object.entries(m).sort());
   if (key(models) !== key(shared(MODEL) ?? {})) setShared(MODEL, models);
@@ -476,6 +481,13 @@ function refresh(v, feed, address, cx) {
       if (effort && feed.path && Date.now() - feed.effortAt >= EFFORT_READ) {
         feed.effort = await effort(feed.path).catch(() => feed.effort);
         feed.effortAt = Date.now();
+      }
+      // Until it has a session file, the model and effort its screen shows.
+      const screenModel = KINDS[feed.kind].screenModel;
+      if (screenModel && !feed.path && !feed.model && Date.now() - feed.screenAt >= MODEL_READ) {
+        const r = await hc(["read", address]).catch(() => null);
+        feed.onScreen = (r?.stdout && screenModel(r.stdout)) || feed.onScreen;
+        feed.screenAt = Date.now();
       }
     } catch (err) {
       console.log(`whitby chat: ${address}: ${err}`);

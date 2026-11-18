@@ -309,6 +309,18 @@ export const KINDS = {
     // idle before the prompt cache expires), its status line says so. Its transcript says
     // nothing until it's done.
     compacting: /^[^\s⏺❯]\s+Compacting conversation… \(\d[^)]*\)\s*$/,
+    // Its model and effort before it has a session file (none is written until you send
+    // something), as the banner above its input names them: "Opus 5.5 with xhigh effort ·
+    // Claude Ultra".
+    screenModel(text) {
+      const lines = text.split("\n");
+      const input = lines.findIndex((l) => /^\s*❯/.test(l));
+      for (const l of input < 0 ? lines : lines.slice(0, input)) {
+        const m = l.match(/(?:^|\s)((?:Opus|Sonnet|Haiku|Fable) \d+(?:\.\d+)?)(?: \([^)]*\))?(?: with (\w+) effort)? · /);
+        if (m) return { model: m[1], effort: m[2] ?? null };
+      }
+      return null;
+    },
     // The session's transcript: ~/.claude/projects/<folder, non-alphanumerics as "-">/<session>.jsonl.
     async find(info) {
       return newest('"$HOME"/.claude/projects/*/"$1".jsonl', (await claudeSession(info))?.sessionId);
@@ -466,6 +478,13 @@ export const KINDS = {
       const s = JSON.parse((await readTextFile(path.replace(/updates\.jsonl$/, "summary.json"))) ?? "null");
       return s?.reasoning_effort ?? null;
     },
+    // Its model and effort before it has a session file (none is written until you send
+    // something), as its input's bottom border shows them ("Grok 4.7 (high) ·
+    // always-approve"), spelt as its session spells them: grok-4.7.
+    screenModel(text) {
+      const m = text.split("\n").map((l) => l.match(/─ ([A-Z][^─·()]*\d[^─·()]*?)(?: \((\w+)\))? · [^─]*─╯\s*$/)).findLast(Boolean);
+      return m ? { model: m[1].toLowerCase().replace(/ /g, "-"), effort: m[2] ?? null } : null;
+    },
     parse(e, feed) {
       const u = e.params?.update;
       if (!u) return;
@@ -565,6 +584,13 @@ export const KINDS = {
     // While it compacts the conversation, its status line says so. Its rollout says nothing
     // until it's done.
     compacting: /^•\s+Compacting context \(\d[^)]*\)\s*$/,
+    // Its model and effort before it has a rollout (none is written until you send
+    // something), as the status line under its input shows them ("GPT-6.2-Sol ultra Fast ·
+    // ~/code"), spelt as its rollout spells them: gpt-6.2-sol.
+    screenModel(text) {
+      const m = text.split("\n").map((l) => l.match(/^ {2}(\S*\d\S*)(?: ([a-z]+))?(?: [A-Z]\w*)? · [~/]/)).findLast(Boolean);
+      return m ? { model: m[1].toLowerCase(), effort: m[2] ?? null } : null;
+    },
     // Stopped, it keeps nothing of your message, not even in its input (see stop).
     dropsOnStop: true,
     // Codex writes ~/.codex/sessions/<y>/<m>/<d>/rollout-<time>-<id>.jsonl, and logs which
