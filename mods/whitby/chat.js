@@ -13,7 +13,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView } from "gpui-base";
 import { hc, exec, home, layout, run, notify, window, terminals, panes, pickFolder, shared, setShared, nextCommand } from "herdr";
-import { palette, alpha, icon, stateOf, reportOf, ASKING, MODEL, EFFORT, STATE, TERMINAL } from "./kit.js";
+import { palette, alpha, icon, stateOf, reportOf, children, subStatus, childTitle, paneTitle, ASKING, MODEL, EFFORT, STATE, TERMINAL } from "./kit.js";
 import { current, shownIn } from "./header.js";
 import { KINDS, kindOf, unlisted, fromAgent } from "./chat-agents.js";
 import { readDialog, answerKeys, screenTail, readPalette, readQueue, isCompacting, readInput, LINKS } from "./chat-screen.js";
@@ -1175,8 +1175,17 @@ function calls(v, t, address, group) {
 // its commands, monitors and loops, each kind by when it started.
 const WORK_ORDER = ["subagent", "command", "monitor", "loop"];
 const WORK_LABEL = { subagent: "Subagent", command: "Shell", monitor: "Monitor", loop: "Loop" };
-function liveWork(feed) {
-  return [...(feed?.work?.values() ?? [])].sort((a, b) => WORK_ORDER.indexOf(a.type) - WORK_ORDER.indexOf(b.type) || (a.at ?? 0) - (b.at ?? 0));
+function liveWork(feed, more = []) {
+  return [...(feed?.work?.values() ?? []), ...more].sort((a, b) => WORK_ORDER.indexOf(a.type) - WORK_ORDER.indexOf(b.type) || (a.at ?? 0) - (b.at ?? 0));
+}
+
+// The agents it started as terminals of their own (`hc run`), as the sidebar nests them under
+// it, while they work: its session has only the command that started each one.
+function startedWork(address) {
+  return children(address).filter((c) => subStatus(c) === "working").map((c) => {
+    const title = childTitle(c), doing = paneTitle({ title: c.terminal.title, program: c.terminal.program });
+    return { id: c.address, type: "subagent", title, detail: doing && doing !== title ? doing : STATE.working, at: c.terminal.created_ms };
+  });
 }
 
 // "3m 5s", as the agents count their background work's time.
@@ -1234,7 +1243,7 @@ const WORK_ROW = 26, WORK_ROWS = 8, WORK_EDGE = 12;
 // chevron, in the same place open or folded, opens it; folded (as it starts) it's one line:
 // how many are running, of each kind.
 function workList(v, t, address, feed) {
-  const all = liveWork(feed);
+  const all = liveWork(feed, startedWork(address));
   if (!all.length) return null;
   const now = Date.now();
   const shut = !v.workOpen.has(address);
@@ -1265,8 +1274,8 @@ function workList(v, t, address, feed) {
   }
   const tokens = (n) => (n ? `↓ ${n >= 1000 ? `${(n / 1000).toFixed(1)}k` : n} tokens` : null);
   const rows = all.map((w) => {
-      const info = w.type === "subagent" ? feed.agents?.get(w.id) : null;
-      const doing = w.type === "subagent" ? info?.doing ?? "Starting" : w.type === "loop" ? w.every ?? "" : w.detail ?? "";
+      const info = w.type === "subagent" ? feed?.agents?.get(w.id) : null;
+      const doing = w.type === "subagent" ? info?.doing ?? (w.detail || "Starting") : w.type === "loop" ? w.every ?? "" : w.detail ?? "";
       const facts = w.type === "loop"
         ? (w.next && w.next > now ? `next in ${elapsed(w.next - now)}` : "")
         : [w.at ? elapsed(now - w.at) : null, tokens(info?.tokens)].filter(Boolean).join(" · ");
