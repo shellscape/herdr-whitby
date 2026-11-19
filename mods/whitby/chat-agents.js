@@ -585,10 +585,10 @@ export const KINDS = {
     // until it's done.
     compacting: /^•\s+Compacting context \(\d[^)]*\)\s*$/,
     // Its model and effort before it has a rollout (none is written until you send
-    // something), as the status line under its input shows them ("GPT-6.2-Sol ultra Fast ·
-    // ~/code"), spelt as its rollout spells them: gpt-6.2-sol.
+    // something), as the status line under its input shows them ("GPT-6.2-Sol ultra fast ·
+    // ~/code", "fast" or "Fast" by its version), spelt as its rollout spells them: gpt-6.2-sol.
     screenModel(text) {
-      const m = text.split("\n").map((l) => l.match(/^ {2}(\S*\d\S*)(?: ([a-z]+))?(?: [A-Z]\w*)? · [~/]/)).findLast(Boolean);
+      const m = text.split("\n").map((l) => l.match(/^ {2}(\S*\d\S*)(?: (?!fast\b)([a-z]+))?(?: \w+)? · [~/]/i)).findLast(Boolean);
       return m ? { model: m[1].toLowerCase(), effort: m[2] ?? null } : null;
     },
     // Stopped, it keeps nothing of your message, not even in its input (see stop).
