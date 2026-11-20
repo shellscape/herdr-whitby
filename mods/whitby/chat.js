@@ -37,7 +37,7 @@ const SUBAGENTS = 2000;
 // (see KINDS.grok.effort).
 const EFFORT_READ = 2000;
 // How often an agent's screen is read for its model while it has no session file (see
-// KINDS.claude.screenModel).
+// KINDS.claude.screenModel), or all along where its session doesn't name it (Antigravity's).
 const MODEL_READ = 2000;
 // How often the agent's slash-command menu is read again while it shows (see syncSlash).
 const SLASH_READ = 300;
@@ -482,9 +482,10 @@ function refresh(v, feed, address, cx) {
         feed.effort = await effort(feed.path).catch(() => feed.effort);
         feed.effortAt = Date.now();
       }
-      // Until it has a session file, the model and effort its screen shows.
-      const screenModel = KINDS[feed.kind].screenModel;
-      if (screenModel && !feed.path && !feed.model && Date.now() - feed.screenAt >= MODEL_READ) {
+      // Until it has a session file, the model and effort its screen shows (all along, for
+      // one whose session doesn't name its model).
+      const { screenModel, modelOnScreen } = KINDS[feed.kind];
+      if (screenModel && (modelOnScreen || (!feed.path && !feed.model)) && Date.now() - feed.screenAt >= MODEL_READ) {
         const r = await hc(["read", address]).catch(() => null);
         feed.onScreen = (r?.stdout && screenModel(r.stdout)) || feed.onScreen;
         feed.screenAt = Date.now();
@@ -498,6 +499,13 @@ function refresh(v, feed, address, cx) {
 }
 
 async function read(feed) {
+  // An agent whose session isn't a file of lines reads it its own way (Antigravity's).
+  const own = KINDS[feed.kind].read;
+  if (own) {
+    const changed = await own(feed);
+    if (feed.items.length > KEEP) { feed.items = feed.items.slice(-KEEP); feed.cut = true; }
+    return changed;
+  }
   const size = Number((await exec("stat", ["-f", "%z", feed.path]).catch(() => ({ stdout: "" }))).stdout.trim());
   if (!Number.isFinite(size) || size === feed.offset) return false;
   if (size < feed.offset) Object.assign(feed, { offset: 0, items: [], tools: new Map(), work: new Map() });

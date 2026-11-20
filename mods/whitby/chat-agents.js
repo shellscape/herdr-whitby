@@ -11,7 +11,8 @@
 // find(info) gets the session file of the agent `hc get <t> --json` describes (its
 // foreground process), or null when it hasn't written one yet. session(path) is that
 // file's session ID, and resume(id) the argv that carries the session on in another folder.
-// wanted(line) is a quick look at a raw line: false for ones parse() would ignore.
+// wanted(line) is a quick look at a raw line: false for ones parse() would ignore. A session
+// that isn't a file of lines (Antigravity's database) has read(feed) in their place.
 
 import { exec, home, readTextFile, terminals } from "herdr";
 import { ICON } from "./kit.js";
@@ -292,6 +293,118 @@ export function fromAgent(s) {
 
 // The Grok updates the chat shows; the rest (commands, plans, memory) aren't parsed.
 const GROK_WANTED = /"sessionUpdate":"(user_message_chunk|agent_message_chunk|agent_thought_chunk|tool_call|tool_call_update|turn_completed|auto_compact_started|auto_compact_completed|auto_compact_failed|auto_compact_cancelled|subagent_spawned|subagent_finished|task_backgrounded|task_completed|background_tasks|scheduled_task_created|scheduled_task_deleted)"/;
+
+// Antigravity keeps each conversation in a SQLite file of its own
+// (~/.gemini/antigravity-cli/conversations/<id>.db): a row per step, each step a protobuf
+// message. No schema ships with it. The fields the chat reads, by number:
+//
+//   1  its type: 14 your message, 15 its reply, 132 a tool's result, 101 a note to itself
+//   4  its status: 8 being written, 2 running, 3 done, 7 failed
+//   5  when (1, its seconds), and the call a result answers (4: 1 id, 2 name, 3 arguments)
+//   19 your message (2, its text)
+//   20 its reply: 1 the text, 8 the text as it shows it, 3 its reasoning, 7 its calls
+//      (1 id, 2 name, 3 arguments as JSON)
+//   31 what went wrong (2)
+//   140 a tool's result (2, then 1: its output)
+const AGY = { you: 14, reply: 15, result: 132, writing: 8, done: 3, failed: 7 };
+// How many of a conversation's last steps the first read takes, and how many bytes of steps a
+// read takes at most (they come back as hex, twice that, and exec hands back 8 MiB); a read
+// that has more takes them in turn.
+const AGY_FIRST = 400, AGY_BYTES = 3_000_000;
+
+// A protobuf message's fields, by number: numbers for varints, bytes for the rest.
+function protobuf(b) {
+  const out = new Map();
+  let i = 0;
+  const varint = () => {
+    let n = 0, scale = 1, x;
+    do { x = b[i++]; n += (x & 0x7f) * scale; scale *= 128; } while (x >= 0x80 && i < b.length);
+    return n;
+  };
+  while (i < b.length) {
+    const key = varint(), wire = key % 8;
+    let value;
+    if (wire === 0) value = varint();
+    else if (wire === 2) { const n = varint(); value = b.subarray(i, i + n); i += n; }
+    else if (wire === 1 || wire === 5) { i += wire === 1 ? 8 : 4; continue; }
+    else break;
+    const field = Math.floor(key / 8);
+    if (!out.has(field)) out.set(field, []);
+    out.get(field).push(value);
+  }
+  return out;
+}
+
+const UTF8 = typeof TextDecoder === "function" ? new TextDecoder() : null;
+function utf8(b) {
+  if (UTF8) return UTF8.decode(b);
+  let s = "";
+  for (let i = 0; i < b.length;) {
+    const c = b[i++];
+    const point = c < 0x80 ? c
+      : c < 0xe0 ? ((c & 31) << 6) | (b[i++] & 63)
+      : c < 0xf0 ? ((c & 15) << 12) | ((b[i++] & 63) << 6) | (b[i++] & 63)
+      : ((c & 7) << 18) | ((b[i++] & 63) << 12) | ((b[i++] & 63) << 6) | (b[i++] & 63);
+    s += String.fromCodePoint(point);
+  }
+  return s;
+}
+
+const unhex = (h) => Uint8Array.from({ length: h.length / 2 }, (_, i) => parseInt(h.substr(i * 2, 2), 16));
+const pbField = (m, n) => m?.get(n)?.[0];
+const pbMsg = (m, n) => (pbField(m, n) instanceof Uint8Array ? protobuf(pbField(m, n)) : null);
+const pbText = (m, n) => (pbField(m, n) instanceof Uint8Array ? utf8(pbField(m, n)) : "");
+
+// The conversation's steps (the columns asked for, in order). Read as SQLite reads a file
+// another process writes to; when Antigravity has it shut (it opens it to write, then shuts
+// it, its WAL files with it, and SQLite can't read it so), as a file that stays put.
+async function agySteps(path, columns, where) {
+  const sql = `select ${columns} from steps ${where} order by idx`;
+  for (const db of [path, `file:${path}?immutable=1`]) {
+    const r = await exec("sqlite3", ["-readonly", "-separator", "\t", db, sql]).catch(() => null);
+    if (r?.code === 0) return r.stdout.split("\n").filter(Boolean).map((l) => l.split("\t"));
+  }
+  return null;
+}
+
+// A call: its id, and its name and what it works on as the chat shows them. An MCP call is
+// named as Claude Code's are (mcp__linear__get_issue), so its chip says "Called linear".
+function agyCall(call) {
+  let args = {};
+  try { args = JSON.parse(pbText(call, 3) || "{}"); } catch {}
+  const id = pbText(call, 1);
+  if (pbText(call, 2) === "call_mcp_tool") return { id, name: `mcp__${args.ServerName}__${args.ToolName}`, detail: detailOf(args.Arguments) };
+  return { id, name: pbText(call, 2), detail: args.CommandLine ?? args.Path ?? args.query ?? args.Url ?? args.toolSummary ?? detailOf(args) };
+}
+
+// A step into the chat's items. A result marks its call done or failed (and running till
+// then), with its output less the times Antigravity puts on top.
+function agyStep(feed, type, status, step) {
+  const meta = pbMsg(step, 5);
+  const at = Number(pbField(pbMsg(meta, 1), 1)) * 1000 || null;
+  if (type === AGY.you) {
+    const text = pbText(pbMsg(step, 19), 2).trim();
+    if (text) push(feed, { kind: "user", text: fromAgent(text), at });
+  } else if (type === AGY.reply) {
+    const r = pbMsg(step, 20);
+    const thinking = pbText(r, 3).trim(), text = (pbText(r, 8) || pbText(r, 1)).trim();
+    if (thinking) push(feed, { kind: "thinking", text: thinking });
+    if (text) push(feed, { kind: "text", text });
+    for (const call of r?.get(7) ?? []) {
+      const c = agyCall(protobuf(call));
+      if (c.id) tool(feed, c.id, c.name, c.detail);
+    }
+    const failed = pbText(pbMsg(step, 31), 2).trim();
+    if (status === AGY.failed && failed) push(feed, { kind: "note", text: failed });
+  } else if (type === AGY.result) {
+    const c = agyCall(pbMsg(meta, 4));
+    if (!c.id) return;
+    const it = tool(feed, c.id, c.name, c.detail);
+    if (status !== AGY.done && status !== AGY.failed) return void (it.status = "running");
+    const output = pbText(pbMsg(pbMsg(step, 140), 2), 1).replace(/^(Created|Completed) At: .*\n/gm, "").trim();
+    endTool(feed, c.id, status === AGY.failed ? "failed" : "done", status === AGY.failed ? pbText(pbMsg(step, 31), 2) || output : output);
+  }
+}
 
 export const KINDS = {
   claude: {
@@ -690,6 +803,79 @@ export const KINDS = {
       }
     },
   },
+  antigravity: {
+    name: "Antigravity",
+    title: "Antigravity",
+    // herdr's own icon, in its colours.
+    glyph: "icons/antigravity.svg",
+    colored: true,
+    // Its program: agy.
+    bin: "agy",
+    is: (p) => p?.program?.key === "antigravity" || p?.app === "antigravity",
+    // Stopped, it keeps nothing of your message in its input.
+    dropsOnStop: true,
+    // Its conversation file doesn't name the model: the line under its input always does
+    // ("auto · Gemini 4 Neon · high", with its tasks after, when it has some running).
+    modelOnScreen: true,
+    screenModel(text) {
+      const last = text.split("\n").filter((l) => l.trim() && !l.startsWith("[hc]")).pop() ?? "";
+      const m = last.match(/(?:^|\s{2,})(?:[a-z][\w-]* · )?([A-Z][^·]*?[^\s·]) · (low|medium|high|xhigh|max)(?: · [^·]+)*\s*$/);
+      return m ? { model: m[1], effort: m[2] } : null;
+    },
+    // Each running agy holds a lock named for its conversation open
+    // (~/.gemini/antigravity-cli/presence/<id>.lock), from your first message in it.
+    async find(info) {
+      const pid = info.foreground?.pid;
+      if (!Number.isInteger(pid)) return null;
+      const r = await exec("/bin/sh", ["-c", '/usr/sbin/lsof -p "$1" -Fn 2>/dev/null | sed -n "s#^n.*/presence/\\(.*\\)\\.lock\\$#\\1#p" | head -1', "sh", String(pid)]);
+      const id = r.stdout.trim();
+      if (!ID.test(id)) return null;
+      const path = `${home()}/.gemini/antigravity-cli/conversations/${id}.db`;
+      return (await exec("test", ["-f", path]).catch(() => ({ code: 1 }))).code === 0 ? path : null;
+    },
+    session: (path) => path?.match(/([0-9a-f-]{36})\.db$/)?.[1],
+    resume: (id) => ["agy", ...(id ? ["--conversation", id] : [])],
+    // Its conversation isn't a file of lines (see AGY): each read takes the steps after the
+    // last one it took, and again any result still running. A reply still being written is
+    // taken once it's done (a later step means it went no further), so what follows it
+    // shows after it.
+    async read(feed) {
+      const s = feed.agy?.path === feed.path ? feed.agy : (feed.agy = { path: feed.path, last: -1, live: new Map() });
+      const again = [...s.live.keys()];
+      const where = s.last < 0 ? "" : `where idx > ${s.last}${again.length ? ` or idx in (${again.join(",")})` : ""}`;
+      let take = ((await agySteps(feed.path, "idx, length(step_payload)", where)) ?? []).map(([i, n]) => [Number(i), Number(n)]);
+      if (!take.length) return false;
+      // The first read: the last steps, up to AGY_FIRST and AGY_BYTES. Later ones: the first
+      // steps up to AGY_BYTES. One at least.
+      let bytes = 0;
+      if (s.last < 0) {
+        let from = take.length;
+        while (from > 0 && take.length - from < AGY_FIRST && (from === take.length || bytes + take[from - 1][1] <= AGY_BYTES)) bytes += take[--from][1];
+        if (from > 0) feed.cut = true;
+        take = take.slice(from);
+      } else {
+        let to = 0;
+        while (to < take.length && (to === 0 || bytes + take[to][1] <= AGY_BYTES)) bytes += take[to++][1];
+        take = take.slice(0, to);
+      }
+      const rows = await agySteps(feed.path, "idx, step_type, status, hex(step_payload)", `where idx in (${take.map(([i]) => i).join(",")})`);
+      if (!rows?.length) return false;
+      let changed = false;
+      for (const [i, row] of rows.entries()) {
+        const [idx, type, status, hex] = [Number(row[0]), Number(row[1]), Number(row[2]), row[3] ?? ""];
+        if (type === AGY.reply && status === AGY.writing && i === rows.length - 1) break;
+        const sig = `${status}:${hex.length}`;
+        if (s.live.get(idx) !== sig || idx > s.last) {
+          try { agyStep(feed, type, status, protobuf(unhex(hex))); } catch (err) { console.log(`whitby chat: antigravity step ${idx}: ${err}`); }
+          changed = true;
+        }
+        if (type === AGY.result && status !== AGY.done && status !== AGY.failed) s.live.set(idx, sig);
+        else s.live.delete(idx);
+        s.last = Math.max(s.last, idx);
+      }
+      return changed;
+    },
+  },
 };
 
 // A terminal herdr has made a pane for that herdr-core hasn't listed yet: for a moment after
@@ -712,5 +898,5 @@ export function kindOf(p) {
   const front = k?.foreground?.argv ?? [];
   if (front.length === 2 && /^-(li|il|i)$/.test(front[1])) return null;
   const names = (k?.argv ?? []).map((a) => String(a).split("/").pop());
-  return Object.keys(KINDS).find((kind) => names.includes(kind)) ?? null;
+  return Object.keys(KINDS).find((kind) => names.includes(KINDS[kind].bin ?? kind)) ?? null;
 }

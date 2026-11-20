@@ -106,8 +106,8 @@ never renewed: each CLI renews its own.
 ## Whitby Chat
 
 A second layout, `whitby-chat`, is Whitby with the agent page as a chat, after Grok Bot's. The
-title bar, rail, sidebar, agent header and footer are Whitby's. A Claude Code, Grok or Codex
-agent shows as a conversation in place of its terminal: your messages in blue on the right, its
+title bar, rail, sidebar, agent header and footer are Whitby's. A Claude Code, Grok, Codex or
+Antigravity agent shows as a conversation in place of its terminal: your messages in blue on the right, its
 replies in grey on the left as markdown, and its tool calls and reasoning folded into short
 chips, one per kind of work: "Ran 2 commands", "Edited 3 files", "Reasoning". Click a chip for
 its calls, each with what it ran and a check, a spinner or a cross; click a call for its output.
@@ -155,7 +155,7 @@ It needs the rest of Whitby's files (the mod and the themes) installed as above.
 `keys.json` into `~/.config/herdr-app/keys.json` for `cmd-``: its `layout:whitby-chat` section
 works only while Whitby Chat shows.
 
-What it reads and runs, for each Claude Code, Grok and Codex agent in the window:
+What it reads and runs, for each Claude Code, Grok, Codex and Antigravity agent in the window:
 
 - Claude Code: `~/.claude/sessions/<pid>.json` for the session, then that session's transcript
   in `~/.claude/projects/`.
@@ -163,6 +163,9 @@ What it reads and runs, for each Claude Code, Grok and Codex agent in the window
 - Codex: the first line of the newest rollouts in `~/.codex/sessions/`, then the one for the
   agent's folder (or, once it has moved folders, the one its session ID names). Two Codex
   agents in one folder both show the newest one.
+- Antigravity: the conversation lock its process holds (`lsof`), then that conversation's
+  database in `~/.gemini/antigravity-cli/conversations/`, read with `sqlite3`, its new steps
+  only. Its model is read off the line under its input (`hc read`, every 2 seconds).
 - Each session's file is found by its ID (`ls`), since a session moved to another folder keeps
   writing to the file it started in.
 - `hc get` once every 10 seconds, and `stat` and `tail` on the session file, every 0.6 seconds
@@ -182,7 +185,7 @@ themes/               the light and dark themes: Whitby's palette and terminal c
 mods/whitby/          one mod; props.part picks what each block draws
   main.js             picks the part: titlebar, rail, sidebar, header, footer, home, chat, toast
   chat.js             Whitby Chat's conversation and composer, and which of chat or terminal shows
-  chat-agents.js      how Claude Code's, Grok's and Codex's sessions are found and read
+  chat-agents.js      how Claude Code's, Grok's, Codex's and Antigravity's sessions are found and read
   chat-screen.js      what an agent asks in its terminal, read off its screen, and how to answer
   kit.js              palette, titles, states, unread, sub-agents, CPU and memory
   sidebar.js          the projects sidebar and its status dots
