@@ -112,10 +112,10 @@ export function statusMark(t, state) {
   return PULSE.has(state) ? dot.loop("opacity", { from: 0.35, to: 1, period: 1600, easing: "ease-in-out" }) : dot;
 }
 
-// Whitby's own one-color outlines for agents whose herdr icon doesn't fit beside the others:
-// by herdr's program key, or by the name the agent reports (herdr's table doesn't know
-// Grok's "grok-build", so it would get the generic agent icon).
-const GLYPHS = { claude: ICON("clawd"), codex: ICON("codex"), "grok-build": "icons/grok.svg" };
+// Whitby's own one-color outlines for agents whose herdr icon doesn't fit beside the others
+// (Antigravity's is in colour): by herdr's program key, or by the name the agent reports
+// (herdr's table doesn't know Grok's "grok-build", so it would get the generic agent icon).
+const GLYPHS = { claude: ICON("clawd"), codex: ICON("codex"), "grok-build": "icons/grok.svg", antigravity: ICON("antigravity") };
 
 // A row's leading column, the width of the section's fold arrow and right under it: an
 // agent's icon (Whitby's own, else herdr's: a one-color glyph or a picture), at 20%

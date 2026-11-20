@@ -901,9 +901,7 @@ export const KINDS = {
   antigravity: {
     name: "Antigravity",
     title: "Antigravity",
-    // herdr's own icon, in its colours.
-    glyph: "icons/antigravity.svg",
-    colored: true,
+    glyph: ICON("antigravity"),
     // Its program: agy.
     bin: "agy",
     is: (p) => p?.program?.key === "antigravity" || p?.app === "antigravity",

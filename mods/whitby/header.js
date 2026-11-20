@@ -43,12 +43,12 @@ export function shownIn(p) {
 export const focusLine = (t) => (window()?.active !== false && focused()?.terminal ? t.focus : t.border);
 
 // In Whitby Chat (props icon), the agent's icon before its name, at 22px: the one the
-// sidebar draws for it (Whitby's own for Claude, Grok and Codex, else herdr's, in its own
-// colours where it has them). None for a shell.
+// sidebar draws for it (Whitby's own for Claude, Grok, Codex and Antigravity, else
+// herdr's). None for a shell.
 function agentIcon(t, p) {
   const kind = kindOf(p);
   const prog = p?.program;
-  const glyph = kind ? (KINDS[kind].colored ? image(KINDS[kind].glyph).w(22).h(22) : svg(KINDS[kind].glyph).size(22))
+  const glyph = kind ? svg(KINDS[kind].glyph).size(22)
     : prog?.agent && prog.icon ? (prog.tint ? svg(prog.icon).size(22) : image(prog.icon).w(22).h(22)) : null;
   return glyph ? [glyph.flex_none().text_color(t.foreground)] : [];
 }
