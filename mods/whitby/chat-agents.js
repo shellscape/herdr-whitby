@@ -814,6 +814,9 @@ export const KINDS = {
     is: (p) => p?.program?.key === "antigravity" || p?.app === "antigravity",
     // Stopped, it keeps nothing of your message in its input.
     dropsOnStop: true,
+    // What takes the messages it holds while at work in at once, as one ("alt+m to send
+    // immediately"): what it was running goes on in the background.
+    sendNow: ["alt+m"],
     // Its conversation file doesn't name the model: the line under its input always does
     // ("auto · Gemini 4 Neon · high", with its tasks after, when it has some running).
     modelOnScreen: true,
