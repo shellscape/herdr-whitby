@@ -45,10 +45,9 @@ Version 0.1.0.
   CPU, memory and state.
 - **Plan usage.** On a Claude, Codex, Grok or Antigravity agent, the footer shows its account's
   limits as thin bars: Claude's five-hour session over its weekly limit (over its weekly Fable
-  limit when the agent runs Fable, in Whitby Chat, which reads the model); Antigravity's five
-  hours over its week for the models the agent's model counts against (Gemini's, or Claude and
-  GPT's), its week being the model's own where it has one; and Codex's and Grok's as they
-  report them. Rest the pointer on them for a card with each one's share used and the time until
+  limit when the agent runs Fable, in Whitby Chat, which reads the model); Antigravity's Gemini
+  five hours over its Gemini week (over the model's own week where it has one, as Gemini 4
+  Argon), its Claude and GPT limits left out; and Codex's and Grok's as they report them. Rest the pointer on them for a card with each one's share used and the time until
   it resets; Claude's card also shows its weekly Fable limit. A Grok team seat has no share to
   show, so it reads "Grok (Team) Cost: $41.91" with the session's tokens in its card, as Grok's
   `/usage` does.
