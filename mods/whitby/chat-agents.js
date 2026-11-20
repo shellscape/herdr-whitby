@@ -298,15 +298,21 @@ const GROK_WANTED = /"sessionUpdate":"(user_message_chunk|agent_message_chunk|ag
 // (~/.gemini/antigravity-cli/conversations/<id>.db): a row per step, each step a protobuf
 // message. No schema ships with it. The fields the chat reads, by number:
 //
-//   1  its type: 14 your message, 15 its reply, 132 a tool's result, 101 a note to itself
+//   1  its type: 14 your message, 15 its reply, 132 a tool's result, 101 a notice (from a
+//      task, a subagent or the swarm's board) or a note to itself
 //   4  its status: 8 being written, 2 running, 3 done, 7 failed
 //   5  when (1, its seconds), and the call a result answers (4: 1 id, 2 name, 3 arguments)
 //   19 your message (2, its text)
 //   20 its reply: 1 the text, 8 the text as it shows it, 3 its reasoning, 7 its calls
 //      (1 id, 2 name, 3 arguments as JSON)
 //   31 what went wrong (2)
+//   114 a notice: 2 (1 its title, 10 (1 a subagent's words)), 3 its kind
+//      (task_notification, agent_message), 4 (3 who sent it: a task's id, a subagent's
+//      conversation)
 //   140 a tool's result (2, then 1: its output)
-const AGY = { you: 14, reply: 15, result: 132, writing: 8, done: 3, failed: 7 };
+//   148 a task it sent to the background: 1 its id, 4 its command, 7 what it's for, 8 when
+//      it started (1, its seconds)
+const AGY = { you: 14, reply: 15, result: 132, notice: 101, writing: 8, running: 2, done: 3, failed: 7 };
 // How many of a conversation's last steps the first read takes, and how many bytes of steps a
 // read takes at most (they come back as hex, twice that, and exec hands back 8 MiB); a read
 // that has more takes them in turn.
@@ -367,21 +373,73 @@ async function agySteps(path, columns, where) {
   return null;
 }
 
-// A call: its id, and its name and what it works on as the chat shows them. An MCP call is
-// named as Claude Code's are (mcp__linear__get_issue), so its chip says "Called linear".
+// A call: its id, its name and what it works on as the chat shows them, and its arguments.
+// An MCP call is named as Claude Code's are (mcp__linear__get_issue), so its chip says
+// "Called linear". A subagent's is its role; a swarm's what it did to whom ("add alpha").
 function agyCall(call) {
   let args = {};
   try { args = JSON.parse(pbText(call, 3) || "{}"); } catch {}
-  const id = pbText(call, 1);
-  if (pbText(call, 2) === "call_mcp_tool") return { id, name: `mcp__${args.ServerName}__${args.ToolName}`, detail: detailOf(args.Arguments) };
-  return { id, name: pbText(call, 2), detail: args.CommandLine ?? args.Path ?? args.query ?? args.Url ?? args.toolSummary ?? detailOf(args) };
+  const id = pbText(call, 1), name = pbText(call, 2);
+  if (name === "call_mcp_tool") return { id, name: `mcp__${args.ServerName}__${args.ToolName}`, detail: detailOf(args.Arguments), args };
+  const detail = name === "invoke_subagent" ? args.Role ?? args.TypeName ?? ""
+    : name === "swarm" ? [args.action, args.name ?? args.title].filter(Boolean).join(" ")
+    : args.CommandLine ?? args.Path ?? args.query ?? args.Url ?? args.toolSummary ?? detailOf(args);
+  return { id, name, detail, args };
+}
+
+// A call in a few words, as a subagent's row says what it's doing: "Running npm test",
+// "Reading parser.rs", "Waiting on the board".
+function agyActivity(c) {
+  const a = c.args ?? {}, file = (x) => String(x ?? "").split("/").pop();
+  switch (c.name) {
+    case "run_command": return `Running ${a.CommandLine ?? ""}`.trim();
+    case "read_file": return `Reading ${file(a.Path)}`;
+    case "write_file": return `Writing ${file(a.Path)}`;
+    case "edit_file": return `Editing ${file(a.Path ?? a.TargetFile)}`;
+    case "search_web": return `Searching the web for ${a.query ?? ""}`.trim();
+    case "swarm_wait": return "Waiting on the board";
+    case "read_board": return "Reading the board";
+    case "post_message": return "Posting to the board";
+    case "send_message": return "Sending a message";
+    case "invoke_subagent": return "Starting a subagent";
+  }
+  return String(c.name ?? "").startsWith("mcp__") ? c.name.split("__").slice(1).join(" ") : c.name || "Working";
+}
+
+// What a subagent or a swarm's worker is doing, from the last step of its own conversation:
+// its reply being written, the call it's on, or (its turn over) waiting.
+function agyDoing(type, status, step) {
+  if (type === AGY.reply) {
+    if (status === AGY.writing) return "Thinking";
+    const call = pbMsg(step, 20)?.get(7)?.[0];
+    return call ? agyActivity(agyCall(protobuf(call))) : "Waiting";
+  }
+  if (type === AGY.result) {
+    const c = agyCall(pbMsg(pbMsg(step, 5), 4));
+    return c.name === "swarm_wait" || status === AGY.running ? agyActivity(c) : "Thinking";
+  }
+  return "Reading a message";
+}
+
+// When a process started (ps's lstart, "Fri Nov 20 10:57:24 2026"), in ms; 0 if unknown.
+async function processStart(pid) {
+  if (!Number.isInteger(pid)) return 0;
+  const r = await exec("/bin/ps", ["-o", "lstart=", "-p", String(pid)]).catch(() => null);
+  const m = r?.stdout.match(/([A-Z][a-z]{2})\s+(\d+)\s+(\d+):(\d+):(\d+)\s+(\d{4})/);
+  const month = m ? "JanFebMarAprMayJunJulAugSepOctNovDec".indexOf(m[1]) / 3 : -1;
+  return month >= 0 ? new Date(+m[6], month, +m[2], +m[3], +m[4], +m[5]).getTime() : 0;
 }
 
 // A step into the chat's items. A result marks its call done or failed (and running till
-// then), with its output less the times Antigravity puts on top.
+// then), with its output less the times Antigravity puts on top. What it has going in the
+// background is listed while it runs (see work): a command or timer it sent there, a
+// subagent till it reports back (its call running till then, as Claude Code's are), a
+// swarm's worker till the swarm kills it. Not what an earlier process left: that went
+// with it.
 function agyStep(feed, type, status, step) {
   const meta = pbMsg(step, 5);
   const at = Number(pbField(pbMsg(meta, 1), 1)) * 1000 || null;
+  const gone = Boolean(feed.startedAt && at && at < feed.startedAt);
   if (type === AGY.you) {
     const text = pbText(pbMsg(step, 19), 2).trim();
     if (text) push(feed, { kind: "user", text: fromAgent(text), at });
@@ -400,9 +458,46 @@ function agyStep(feed, type, status, step) {
     const c = agyCall(pbMsg(meta, 4));
     if (!c.id) return;
     const it = tool(feed, c.id, c.name, c.detail);
-    if (status !== AGY.done && status !== AGY.failed) return void (it.status = "running");
+    const live = status !== AGY.done && status !== AGY.failed;
+    const task = pbMsg(step, 148), taskId = pbText(task, 1);
+    if (taskId && live && !gone) {
+      const command = pbText(task, 4);
+      work(feed).set(taskId, { id: taskId, type: c.name === "schedule" ? "loop" : "command", title: pbText(task, 7) || command, detail: command, at: Number(pbField(pbMsg(task, 8), 1)) * 1000 || at });
+    } else if (taskId) work(feed).delete(taskId);
+    if (live) return void (it.status = "running");
     const output = pbText(pbMsg(pbMsg(step, 140), 2), 1).replace(/^(Created|Completed) At: .*\n/gm, "").trim();
     endTool(feed, c.id, status === AGY.failed ? "failed" : "done", status === AGY.failed ? pbText(pbMsg(step, 31), 2) || output : output);
+    if (status !== AGY.done || gone) return;
+    if (c.name === "invoke_subagent") {
+      const child = output.match(/"conversationId":\s*"([0-9a-f-]{36})"/)?.[1];
+      if (!child) return;
+      work(feed).set(child, { id: child, type: "subagent", title: c.detail || "Subagent", detail: "", at, child, call: c.id });
+      it.status = "running";
+    } else if (c.name === "swarm") {
+      let r = {};
+      try { r = JSON.parse(output.slice(output.indexOf("{"))); } catch {}
+      if (r.status === "added" && r.conversation_id) work(feed).set(r.conversation_id, { id: r.conversation_id, type: "subagent", title: r.name || "Worker", detail: "", at, child: r.conversation_id, worker: r.name });
+      else if (r.status === "killed") for (const w of [...work(feed).values()]) if (w.worker && w.worker === r.name) work(feed).delete(w.id);
+    } else if (c.name === "manage_subagents" && /kill/i.test(JSON.stringify(c.args))) {
+      for (const w of [...work(feed).values()]) {
+        if (!w.call || !JSON.stringify(c.args).includes(w.child)) continue;
+        work(feed).delete(w.id);
+        endTool(feed, w.call, "stopped");
+      }
+    }
+  } else if (type === AGY.notice) {
+    // A background task's notice ends it (not a timer's: one that repeats goes on); a
+    // subagent's message is its report, the end of its call. Each a note with its title.
+    const m = pbMsg(step, 114), kind = pbText(m, 3), from = pbText(pbMsg(m, 4), 3), title = pbText(pbMsg(m, 2), 1);
+    const w = work(feed).get(from);
+    if (kind === "task_notification") {
+      if (w?.type === "command") work(feed).delete(from);
+      if (title) push(feed, { kind: "note", text: title });
+    } else if (kind === "agent_message" && w?.call) {
+      work(feed).delete(from);
+      endTool(feed, w.call, "done", pbText(pbMsg(pbMsg(m, 2), 10), 1));
+      if (title) push(feed, { kind: "note", text: title });
+    }
   }
 }
 
@@ -836,8 +931,22 @@ export const KINDS = {
       const path = `${home()}/.gemini/antigravity-cli/conversations/${id}.db`;
       return (await exec("test", ["-f", path]).catch(() => ({ code: 1 }))).code === 0 ? path : null;
     },
+    // When its process started: what an earlier one had going in the background went with it.
+    started: (info) => processStart(info.foreground?.pid),
     session: (path) => path?.match(/([0-9a-f-]{36})\.db$/)?.[1],
     resume: (id) => ["agy", ...(id ? ["--conversation", id] : [])],
+    // What each subagent and swarm worker listed is doing, from the end of its conversation,
+    // beside this one.
+    async subagents(path, entries) {
+      const out = new Map();
+      for (const w of entries) {
+        if (!w.child || !ID.test(w.child)) continue;
+        const rows = await agySteps(path.replace(/[^/]+$/, `${w.child}.db`), "idx, step_type, status, hex(step_payload)", "where idx >= (select max(idx) from steps) - 1");
+        const last = rows?.[rows.length - 1];
+        if (last) out.set(w.id, { doing: agyDoing(Number(last[1]), Number(last[2]), protobuf(unhex(last[3] ?? ""))) });
+      }
+      return out;
+    },
     // Its conversation isn't a file of lines (see AGY): each read takes the steps after the
     // last one it took, and again any result still running. A reply still being written is
     // taken once it's done (a later step means it went no further), so what follows it
@@ -869,13 +978,23 @@ export const KINDS = {
         if (type === AGY.reply && status === AGY.writing && i === rows.length - 1) break;
         const sig = `${status}:${hex.length}`;
         if (s.live.get(idx) !== sig || idx > s.last) {
-          try { agyStep(feed, type, status, protobuf(unhex(hex))); } catch (err) { console.log(`whitby chat: antigravity step ${idx}: ${err}`); }
+          try {
+            const step = protobuf(unhex(hex));
+            agyStep(feed, type, status, step);
+            // Its turn is over at a reply that calls nothing, or parked on the swarm's board.
+            if (idx > s.last && type !== AGY.notice) {
+              s.over = (type === AGY.reply && status === AGY.done && !pbMsg(step, 20)?.get(7)?.length)
+                || (type === AGY.result && pbText(pbMsg(pbMsg(step, 5), 4), 2) === "swarm_wait");
+            }
+          } catch (err) { console.log(`whitby chat: antigravity step ${idx}: ${err}`); }
           changed = true;
         }
         if (type === AGY.result && status !== AGY.done && status !== AGY.failed) s.live.set(idx, sig);
         else s.live.delete(idx);
         s.last = Math.max(s.last, idx);
       }
+      // Its turn over while its subagents work on: the chat says it waits on them.
+      feed.waitingOn = s.over ? [...work(feed).values()].filter((w) => w.type === "subagent").length : 0;
       return changed;
     },
   },

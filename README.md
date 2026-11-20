@@ -116,7 +116,8 @@ chips, one per kind of work: "Ran 2 commands", "Edited 3 files", "Reasoning". Cl
 its calls, each with what it ran and a check, a spinner or a cross; click a call for its output.
 A call still running has its own chip, "Running · …". Three dots step across while it works; once Claude Code's turn is over but it waits on subagents it left running, a line in the middle says so instead.
 Above the reply box, a list shows the work it has running: its subagents and background
-commands, and the agents it started as terminals of their own (`hc run`) while they work.
+commands (for Antigravity, also its swarm's workers until the swarm ends them, and its timers),
+and the agents it started as terminals of their own (`hc run`) while they work.
 Every agent's chat is loaded in the background, so clicking one in the sidebar shows it at
 once, and the agent bar shows the agent's icon beside its name, and the model and effort it
 runs as soon as it has started (before your first message, as its own screen shows them). A new agent shows a spinner
