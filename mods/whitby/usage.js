@@ -1,6 +1,7 @@
 // Plan usage for the agent in view, in the agent footer: thin bars for its limits (Claude's
 // five-hour session over its weekly limit, or over its model's own weekly limit when the
-// agent runs a model that has one, as Fable; Codex's and Grok's as they report them), shown
+// agent runs a model that has one, as Fable; Antigravity's the same, for the models its
+// agent's model is counted with; Codex's and Grok's as they report them), shown
 // only while the pane runs that agent. Resting the pointer on them opens a card with each
 // one's share used and the time until it resets (for Claude, also its weekly Fable limit
 // when the plan has one). A Grok team seat has no share to show (its team manages its
@@ -14,6 +15,8 @@
 // minutes. Tokens come from where each CLI keeps its sign-in (Claude Code: the login
 // keychain; Codex: ~/.codex/auth.json; Grok: ~/.grok/auth.json). They are held only for
 // the request, and never saved, shown, shared or renewed here: each CLI renews its own.
+// Antigravity's limits come from its own `/usage`, run as `agy -p /usage`: it uses its
+// sign-in itself, and no token passes through here.
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -99,6 +102,43 @@ async function grok(p) {
   return { windows: [{ label, used: c.creditUsagePercent, reset: parseTime(c.currentPeriod?.end) }] };
 }
 
+// Antigravity's limits, as its /usage prints them, a line each: what they count ("Gemini
+// Models", "Claude and GPT models", or a model with a limit of its own, "Gemini 4 Argon"),
+// the limit, the share left and when it resets. A limit not yet started resets a window
+// from now on every reading, so it shows as not started. Run where nothing is kept: no
+// conversation, no log.
+async function antigravity(p) {
+  const args = ["-p", "/usage", "--print-timeout", "20s", "--log-file", "/dev/null"];
+  const r = await exec("agy", args, { cwd: home() }).catch(() => exec(`${home()}/.local/bin/agy`, args, { cwd: home() })).catch(() => null);
+  if (!r) throw problem("Antigravity not found", "Its agy command couldn't be run.");
+  if (/not logged in/i.test(`${r.stdout}\n${r.stderr}`)) throw notSignedIn(p);
+  const windows = r.stdout.split("\n").map((l) => l.split("\t")).filter((x) => x.length >= 4 && /^[\d.]+%$/.test(x[2])).map(([group, name, left, reset]) => {
+    const used = 100 - parseFloat(left);
+    return {
+      group,
+      label: `${group.replace(/ models$/i, "")} · ${/five hour/i.test(name) ? "5 hours" : /week/i.test(name) ? "Weekly" : name}`,
+      session: /five hour/i.test(name),
+      used,
+      reset: used > 0 ? parseTime(reset) : NaN,
+    };
+  });
+  if (!windows.length) throw problem("Usage unavailable", "Antigravity's /usage gave no limits.");
+  // Each group's five hours before its week.
+  const groups = [...new Set(windows.map((w) => w.group))];
+  return { windows: windows.sort((a, b) => groups.indexOf(a.group) - groups.indexOf(b.group) || b.session - a.session) };
+}
+
+// The two bars for an Antigravity agent: the five hours and the week of the models its model
+// is counted with (Gemini's, or Claude and GPT's), the week being its model's own where it
+// has one. Gemini's while its model isn't known.
+function antigravityBars(u, model) {
+  const m = (model ?? "").toLowerCase();
+  const of = (g) => u.windows.filter((w) => w.group.toLowerCase().includes(g));
+  const counted = /claude|gpt/.test(m) ? of("claude") : of("gemini").filter((w) => / models$/i.test(w.group));
+  const own = u.windows.find((w) => !w.session && w.group.toLowerCase() === m);
+  return [counted.find((w) => w.session), own ?? counted.find((w) => !w.session)].filter(Boolean);
+}
+
 // What each local Grok session has cost so far: the totals at the top of the usage file
 // Grok keeps for it (the figures its /usage shows), keyed by the terminal it runs in.
 // A terminal's foreground process is matched to its session in active_sessions.json.
@@ -128,14 +168,17 @@ const PROVIDERS = {
   claude: { name: "Claude", cli: "Claude Code", company: "Anthropic", signIn: "Sign in to Claude Code", slots: 2, read: claude },
   codex: { name: "Codex", cli: "Codex", company: "OpenAI", signIn: "Run codex login", slots: 1, read: codex },
   grok: { name: "Grok", cli: "Grok", company: "xAI", signIn: "Run grok login", slots: 1, read: grok },
+  antigravity: { name: "Antigravity", cli: "Antigravity", company: "Google", signIn: "Sign in to Antigravity (agy)", slots: 2, read: antigravity, bars: antigravityBars },
 };
 
 // Which account a pane or terminal's agent uses, from a pane's `app` ("claude-code",
-// "grok-build") or a terminal's program key ("claude"). Grok's program key is "agent", so a
-// Grok terminal is known only through its pane. null for shells and other programs.
+// "grok-build", "antigravity") or a terminal's program key ("claude"). Grok's program key is
+// "agent", so a Grok terminal is known only through its pane. null for shells and other
+// programs.
 export function providerOf(x) {
   const names = [x?.app, x?.agent, x?.program?.key].filter(Boolean).join(" ");
-  return /claude/i.test(names) ? "claude" : /codex/i.test(names) ? "codex" : /grok/i.test(names) ? "grok" : null;
+  return /claude/i.test(names) ? "claude" : /codex/i.test(names) ? "codex" : /grok/i.test(names) ? "grok"
+    : /antigravity/i.test(names) ? "antigravity" : null;
 }
 
 // Keeps v.usage[provider] = { windows, team, updated, error } for every account an agent
@@ -390,11 +433,12 @@ export function usage(t, id, u = {}, session = null, v = {}, model = null) {
     .on_hover((on, cx) => hover(v, on, cx, { id, u, session }));
   if (u.team) return el.child(div().child(`${p.name} (Team)`)).child(div().child(`Cost: ${session ? dollars(session.cost) : "–"}`));
   // The bottom bar is the agent's model's own weekly limit when it has one ("Fable" for
-  // "Fable 5.2"), else the weekly limit for all models. Without figures yet, the bars are
-  // faint empty tracks.
+  // "Fable 5.2"), else the weekly limit for all models (Antigravity picks its own, see
+  // antigravityBars). Without figures yet, the bars are faint empty tracks.
   const family = model?.split(" ")[0].toLowerCase();
   const own = family && u.models?.find((m) => m.model.toLowerCase() === family);
-  const windows = !u.windows ? Array.from({ length: p.slots }, () => ({ used: 0 })) : own ? [u.windows[0], own] : u.windows;
+  const windows = !u.windows ? Array.from({ length: p.slots }, () => ({ used: 0 }))
+    : p.bars ? p.bars(u, model) : own ? [u.windows[0], own] : u.windows;
   return el
     .child(div().child(p.name))
     .child(v_flex().w(72).gap(4).opacity(u.windows ? 1 : 0.5).children(windows.map((w) => bar(t, w.used, 6, alpha(t.footerMuted, 0.25)))));

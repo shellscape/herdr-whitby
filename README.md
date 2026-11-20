@@ -43,9 +43,11 @@ Version 0.1.0.
 - **Agent page.** A header with the agent's name and "tool · state", plus Split, Zoom and Close.
   A footer with your own Prev/Next keys, the agent's plan usage, and its tool, sub-agent count,
   CPU, memory and state.
-- **Plan usage.** On a Claude, Codex or Grok agent, the footer shows its account's limits as
-  thin bars: Claude's five-hour session over its weekly limit (over its weekly Fable limit when
-  the agent runs Fable, in Whitby Chat, which reads the model), and Codex's and Grok's as they
+- **Plan usage.** On a Claude, Codex, Grok or Antigravity agent, the footer shows its account's
+  limits as thin bars: Claude's five-hour session over its weekly limit (over its weekly Fable
+  limit when the agent runs Fable, in Whitby Chat, which reads the model); Antigravity's five
+  hours over its week for the models the agent's model counts against (Gemini's, or Claude and
+  GPT's), its week being the model's own where it has one; and Codex's and Grok's as they
   report them. Rest the pointer on them for a card with each one's share used and the time until
   it resets; Claude's card also shows its weekly Fable limit. A Grok team seat has no share to
   show, so it reads "Grok (Team) Cost: $41.91" with the session's tokens in its card, as Grok's
@@ -99,6 +101,8 @@ that agent's provider, at once and then every two minutes:
 - Codex: `~/.codex/auth.json`; `chatgpt.com`.
 - Grok: `~/.grok/auth.json`; `cli-chat-proxy.grok.com`. On a team seat it also reads
   `~/.grok/active_sessions.json` and the session's `usage.json` every 15 seconds.
+- Antigravity: its own `agy -p /usage`, which uses its sign-in itself and asks Google; no
+  token passes through Whitby. It keeps no conversation and, with `--log-file /dev/null`, no log.
 
 Tokens are held only for the request. They are never saved, shown or sent anywhere else, and
 never renewed: each CLI renews its own.
