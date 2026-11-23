@@ -117,8 +117,20 @@ chips, one per kind of work: "Ran 2 commands", "Edited 3 files", "Reasoning". Cl
 its calls, each with what it ran and a check, a spinner or a cross; click a call for its output.
 A call still running has its own chip, "Running · …". Three dots step across while it works; once Claude Code's turn is over but it waits on subagents it left running, a line in the middle says so instead.
 Above the reply box, a list shows the work it has running: its subagents and background
-commands (for Antigravity, also its swarm's workers until the swarm ends them, and its timers),
-and the agents it started as terminals of their own (`hc run`) while they work.
+commands (for Antigravity, also its timers), and the agents it started as terminals of their
+own (`hc run`) while they work.
+An Antigravity agent that leads a swarm, or works in one, has a swarm panel there too. Folded,
+as it starts, it's one line: the swarm's name, a pixel bee for each member (in the colour
+Antigravity's own swarm board gives it; the leader's wears a crown), how many of its groups of
+work are done and how long it has run. A bee beats its wings and bobs while its member works,
+and sleeps while it waits. Open it for a honeycomb beside the swarm's board: a cell for each
+member (the leader's in the middle, each group's members side by side) with its bee, its name
+and what it's doing, glowing in its colour while it works and capped with honey once it's done,
+and a count of the posts it hasn't read while it waits. Each new post sends a bee from its
+writer's cell to each member it names, along a dotted trail, and its first words show where it
+lands; a post to everyone ripples out from its writer's. The board lists this run's posts,
+newest first: click one to read it all, or click a cell for only the posts to and from that
+member.
 Every agent's chat is loaded in the background, so clicking one in the sidebar shows it at
 once, and the agent bar shows the agent's icon beside its name, and the model and effort it
 runs as soon as it has started (before your first message, as its own screen shows them). A new agent shows a spinner
@@ -170,7 +182,11 @@ What it reads and runs, for each Claude Code, Grok, Codex and Antigravity agent 
   agents in one folder both show the newest one.
 - Antigravity: the conversation lock its process holds (`lsof`), then that conversation's
   database in `~/.gemini/antigravity-cli/conversations/`, read with `sqlite3`, its new steps
-  only. Its model is read off the line under its input (`hc read`, every 2 seconds).
+  only. Its model is read off the line under its input (`hc read`, every 2 seconds). Its swarm,
+  every 2 seconds: Antigravity's own record of it in `~/.gemini/antigravity-cli/brain/<leader's
+  conversation>/.system_generated/swarm/` (the roster, the plan and the board, as its swarm board
+  reads them; a worker's swarm is found by its roster, with `grep`), and the last step of each
+  member's conversation, for whether it works or waits and on what.
 - Each session's file is found by its ID (`ls`), since a session moved to another folder keeps
   writing to the file it started in.
 - `hc get` once every 10 seconds, and `stat` and `tail` on the session file, every 0.6 seconds
@@ -198,10 +214,11 @@ mods/whitby/          one mod; props.part picks what each block draws
   rail.js             the rail, its buttons and GitHub's status (and the hover/press layers the bell uses too)
   header.js footer.js the agent page's header and footer
   usage.js            the footer's plan usage: each agent's sign-in, its provider, the bars and card
+  bees/               the swarm panel's pixel bees and comb cells, drawn by scripts/bees.mjs
   home.js             the Projects page
   toast.js            notifications: Herdr's toast with an X to dismiss it
 RECIPE.md             the brief Herdr's community format asks for: what to build, exactly
-scripts/              the demo
+scripts/              the demo, and bees.mjs, which draws mods/whitby/bees
 ```
 
 ### Try it without touching your own Herdr

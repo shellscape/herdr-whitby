@@ -421,6 +421,93 @@ function agyDoing(type, status, step) {
   return "Reading a message";
 }
 
+// Antigravity's swarm, for a conversation that leads one or works in one: its own record of
+// it, one folder beside the leader's conversation (<brain>/<leader>/.system_generated/swarm),
+// as Antigravity's own swarm board reads it, never written. members.json: the roster, each
+// member's conversation, model, role, what it read last and whether it was stopped;
+// plan.json: the goal and its groups of work, where the leader wrote one; board.jsonl: every
+// post. What each member is doing comes from the end of its own conversation: at work, or
+// waiting (its turn over, or parked on the board till someone names it), as the board
+// judges it. The swarm is done when the leader's last post says "[done]", as the board's.
+const SWARM_LOOK = 10_000;
+async function agySwarm(feed) {
+  const id = feed.path?.match(/([0-9a-f-]{36})\.db$/)?.[1];
+  if (!id) return null;
+  const brain = feed.path.replace(/\/conversations\/[^/]+$/, "/brain");
+  const look = feed.swarmLook?.id === id ? feed.swarmLook : (feed.swarmLook = { id, dir: null, at: 0 });
+  if (!look.dir && Date.now() - look.at >= SWARM_LOOK) {
+    look.at = Date.now();
+    const own = `${brain}/${id}/.system_generated/swarm`;
+    if (await readTextFile(`${own}/members.json`).catch(() => null)) look.dir = own;
+    else {
+      // A worker: the swarm whose roster lists it.
+      const r = await exec("/bin/sh", ["-c", 'grep -l -- "$1" "$2"/*/.system_generated/swarm/members.json 2>/dev/null | head -1', "sh", id, brain]).catch(() => null);
+      const found = r?.stdout.trim();
+      if (found) look.dir = found.replace(/\/members\.json$/, "");
+    }
+  }
+  if (!look.dir) return null;
+  const json = async (name) => { try { return JSON.parse((await readTextFile(`${look.dir}/${name}`)) ?? "null"); } catch { return null; } };
+  const roster = await json("members.json");
+  if (!roster?.members) return null;
+  const plan = await json("plan.json");
+  const names = Object.keys(roster.members);
+  const lower = new Map(names.map((n) => [n.toLowerCase(), n]));
+  const all = ((await readTextFile(`${look.dir}/board.jsonl`).catch(() => null)) ?? "").split("\n").filter(Boolean).map((line) => {
+    try {
+      const p = JSON.parse(line);
+      const text = String(p.text ?? "");
+      // Who it's for: the @names it opens with (@all for everyone), else every @name in it,
+      // as the board reads a mention: at a word's start.
+      const lead = text.trim().match(/^(?:@[\w-]+[\s,]*)+/)?.[0] ?? text;
+      const named = [...lead.matchAll(/(?<![\w-])@([\w-]+)/g)].map((m) => m[1].toLowerCase());
+      const to = named.includes("all") ? "all" : [...new Set(named.map((n) => lower.get(n)).filter((n) => n && n !== p.agent))];
+      return { seq: Number(p.seq), agent: String(p.agent ?? ""), text, at: Date.parse(String(p.time ?? "").replace(" ", "T")) || null, to };
+    } catch { return null; }
+  }).filter(Boolean);
+  const leader = names.find((n) => roster.members[n].role === "coordinator") ?? names[0];
+  // A leader can run one swarm after another in the same folder: only this run's posts, the
+  // ones after the last run's "[done]", and its members (the plan's, and any not stopped).
+  const ended = (p) => p.agent === leader && /^\[done\]/i.test(p.text.trim());
+  const last = all[all.length - 1];
+  const done = Boolean(last && ended(last));
+  let from = all.length - (done ? 2 : 1);
+  while (from >= 0 && !ended(all[from])) from--;
+  const posts = all.slice(from + 1);
+  const dir = feed.path.replace(/[^/]+$/, "");
+  const members = [];
+  for (const name of names) {
+    const m = roster.members[name];
+    const member = { name, role: m.role ?? "worker", model: m.model ?? "", conv: m.conversation_id ?? "", wake: m.wake_mode ?? "", lastRead: Number(m.last_read_seq) || 0, stopped: Boolean(m.killed), working: false, doing: "" };
+    if (!member.stopped && ID.test(member.conv)) {
+      const rows = await agySteps(`${dir}${member.conv}.db`, "idx, step_type, status, hex(step_payload)", "where idx >= (select max(idx) from steps) - 1");
+      const row = rows?.[rows.length - 1];
+      if (row) {
+        const [type, status, step] = [Number(row[1]), Number(row[2]), protobuf(unhex(row[3] ?? ""))];
+        const parked = type === AGY.result && agyCall(pbMsg(pbMsg(step, 5), 4)).name === "swarm_wait";
+        const over = type === AGY.reply && status === AGY.done && !pbMsg(step, 20)?.get(7)?.length;
+        member.working = !parked && !over;
+        member.doing = member.working ? agyDoing(type, status, step) : "";
+      }
+    }
+    members.push(member);
+  }
+  // The leader first, then each group's members together, as the plan lists them.
+  const groups = (Array.isArray(plan?.threads) ? plan.threads : []).map((g) => ({ title: String(g.title ?? ""), members: (Array.isArray(g.tasks) ? g.tasks : []).filter((n) => roster.members[n]) })).filter((g) => g.members.length);
+  const order = [leader, ...groups.flatMap((g) => g.members), ...names];
+  const planned = new Set(order.slice(0, order.length - names.length));
+  const shown = members.filter((m) => !m.stopped || planned.has(m.name) || !groups.length);
+  shown.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+  return {
+    dir: look.dir, leader, posts,
+    // Done as the board says (its leader's "[done]"), or with every member but its leader stopped.
+    done: done || (shown.length > 1 && shown.every((m) => m.name === leader || m.stopped)), members: shown, groups, head: all.length ? all[all.length - 1].seq : 0,
+    title: String(roster.title ?? plan?.goal?.title ?? "Swarm"),
+    goal: String(plan?.goal?.line ?? ""),
+    tasks: plan?.tasks && typeof plan.tasks === "object" ? plan.tasks : {},
+  };
+}
+
 // When a process started (ps's lstart, "Fri Nov 20 10:57:24 2026"), in ms; 0 if unknown.
 async function processStart(pid) {
   if (!Number.isInteger(pid)) return 0;
@@ -933,6 +1020,8 @@ export const KINDS = {
     started: (info) => processStart(info.foreground?.pid),
     session: (path) => path?.match(/([0-9a-f-]{36})\.db$/)?.[1],
     resume: (id) => ["agy", ...(id ? ["--conversation", id] : [])],
+    // Its swarm, where it leads one or works in one (see agySwarm).
+    swarm: agySwarm,
     // What each subagent and swarm worker listed is doing, from the end of its conversation,
     // beside this one.
     async subagents(path, entries) {

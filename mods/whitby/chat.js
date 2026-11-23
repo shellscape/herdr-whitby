@@ -10,7 +10,7 @@
 // agent the chat can't read shows its terminal, having no chat. Messages go only to an
 // agent at its prompt or at work, never into one of its dialogs.
 
-import { div, svg } from "gpui-kit";
+import { div, svg, image, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView } from "gpui-base";
 import { hc, exec, home, layout, run, notify, window, terminals, panes, pickFolder, shared, setShared, nextCommand } from "herdr";
 import { palette, alpha, icon, stateOf, reportOf, children, subStatus, childTitle, paneTitle, ASKING, MODEL, EFFORT, STATE, TERMINAL } from "./kit.js";
@@ -167,6 +167,11 @@ export function initChat(v, cx) {
   // far down you scrolled each, by agent (see workList).
   v.workOpen = new Set();
   v.workTop = new Map();
+  // The swarm panels you opened (each starts folded), the member each one's board shows the
+  // posts of, and the posts you opened whole (see swarmPanel).
+  v.swarmOpen = new Set();
+  v.swarmFilter = new Map();
+  v.swarmPosts = new Set();
   // The queue each agent shows on its screen (Grok's, see readQueue), the queue lists you
   // folded (each starts open), and the row being sent now, by agent (see queueList).
   v.agentQueues = new Map();
@@ -226,7 +231,7 @@ function bytes(s) {
 }
 
 function newFeed(kind) {
-  return { kind, path: null, startedAt: 0, stale: null, freshAt: 0, foundAt: 0, readAt: 0, offset: 0, items: [], tools: new Map(), work: new Map(), agents: new Map(), agentsAt: 0, effortAt: 0, screenAt: 0, reading: false, loaded: false, cut: false, compacting: false };
+  return { kind, path: null, startedAt: 0, stale: null, freshAt: 0, foundAt: 0, readAt: 0, offset: 0, items: [], tools: new Map(), work: new Map(), agents: new Map(), agentsAt: 0, effortAt: 0, screenAt: 0, reading: false, loaded: false, cut: false, compacting: false, swarm: null, swarmAt: 0, swarmKey: "", swarmLook: null, swarmSeen: null, swarmFx: [] };
 }
 
 // Every chat agent in the window: each pane's, and a sub-agent shown in one.
@@ -298,10 +303,13 @@ function tick(v, cx) {
   }
   // While the shown agent has work going in the background, its clocks count each second.
   const second = Math.floor(now / 1000);
-  if (front && shown && second !== v.second && v.feeds.get(shown)?.work?.size) {
+  if (front && shown && second !== v.second && (v.feeds.get(shown)?.work?.size || v.feeds.get(shown)?.swarm)) {
     v.second = second;
     cx.notify();
   }
+  // A swarm's messengers move on as their time comes (see swarmPhase).
+  const fx = shown && v.feeds.get(shown)?.swarmFx;
+  if (front && fx?.some((f) => swarmPhase(f, now) !== f.drawn)) cx.notify();
   shareAsking(v);
   shareModels(v);
 }
@@ -476,6 +484,18 @@ function refresh(v, feed, address, cx) {
         for (const [id, info] of found ?? []) feed.agents.set(id, info);
         feed.agentsAt = Date.now();
         changed = true;
+      }
+      // Its swarm, where it leads one or works in one (Antigravity's, see swarmPanel).
+      const swarm = KINDS[feed.kind].swarm;
+      if (swarm && feed.path && Date.now() - feed.swarmAt >= SWARM_READ) {
+        const s = await swarm(feed).catch((err) => { console.log(`whitby chat: swarm: ${err}`); return feed.swarm; });
+        feed.swarmAt = Date.now();
+        const key = JSON.stringify(s);
+        if (key !== feed.swarmKey) {
+          swarmFx(feed, s);
+          Object.assign(feed, { swarm: s, swarmKey: key });
+          changed = true;
+        }
       }
       const effort = KINDS[feed.kind].effort;
       if (effort && feed.path && Date.now() - feed.effortAt >= EFFORT_READ) {
@@ -1287,7 +1307,8 @@ const WORK_ROW = 26, WORK_ROWS = 8, WORK_EDGE = 12;
 // chevron, in the same place open or folded, opens it; folded (as it starts) it's one line:
 // how many are running, of each kind.
 function workList(v, t, address, feed) {
-  const all = liveWork(feed, startedWork(address));
+  // A swarm's members are the swarm panel's (see swarmPanel).
+  const all = liveWork(feed, startedWork(address)).filter((w) => !(w.worker && feed?.swarm?.members?.length));
   if (!all.length) return null;
   const now = Date.now();
   const shut = !v.workOpen.has(address);
@@ -1348,6 +1369,322 @@ function workList(v, t, address, feed) {
     .child(h_flex().id(`work-more-${address}`).flex_none().h(WORK_EDGE).justify_center().items_center().text_color(t.muted)
       .child(icon(top < room ? "sidebar-chevron-down" : "chevron-up", 9)))
     .child(fold);
+}
+
+// The swarm panel: an Antigravity swarm the shown agent leads or works in (see agySwarm in
+// chat-agents.js), above the reply box, in place of its members' rows in the background-work
+// list. Folded (as it starts) it's one line: the swarm's name, a bee for each member, how
+// many of its groups of work are done and how long it has run. Open, a honeycomb beside the
+// board: a cell for each member, the leader's in the middle and each group's members side
+// by side, its bee, its name and what it's doing; and the posts, newest first (a cell's
+// click shows only the posts to and from it; a post's, all of it). A bee beats its wings and
+// bobs while its member works, sleeps while it waits, and its cell glows in its colour;
+// a stopped member's cell is capped with honey, and the swarm's leader's too once the swarm
+// is done. Each new post sends a bee from its writer's cell to each member it names (a dot
+// along the folded line) and its first words show at the cell it reached; a post to the
+// whole board ripples out from its writer's. A member stopped flies home to the leader.
+const BEES = "mods/whitby/bees";
+const SWARM_READ = 2000;
+const SWARM_MAX = 19;
+const FLY = 800, SAY = 2600, FADE = 400, FX_GAP = 350;
+const HUES = [12, 150, 262, 330, 196, 228, 96, 28, 290, 175, 350, 60];
+// Each member's colour by Antigravity's own rule, so it's the same here as on its board.
+const hueOf = (name) => (name === "coordinator" ? 46 : HUES[[...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % 12]);
+function hsl(h, s, l) {
+  s /= 100; l /= 100;
+  const k = (n) => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
+  const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return "#" + [f(0), f(8), f(4)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
+}
+const honey = (t) => (t.dark
+  ? { fill: "#eaa83f", cap: "#f5cf80", edge: "#c98a22", ink: "#4a2f06" }
+  : { fill: "#e8a23a", cap: "#f6d48e", edge: "#b9771b", ink: "#57380a" });
+const nameColor = (t, name) => hsl(hueOf(name), 65, t.dark ? 72 : 36);
+
+// Where a swarm effect is: waiting to start, on its way, its words showing, fading, gone.
+function swarmPhase(f, now) {
+  const d = now - f.at;
+  return d < 0 ? "start" : d < FLY ? "fly" : d < FLY + SAY - FADE ? "say" : d < FLY + SAY ? "fade" : "gone";
+}
+
+// What the newest read brought that the panel shows moving: each new post, and each member
+// newly stopped. The first read of a swarm shows what's there already, unmoving.
+function swarmFx(feed, s) {
+  const now = Date.now(), before = feed.swarm, seen = feed.swarmSeen;
+  feed.swarmSeen = s?.head ?? null;
+  if (!s || !before || seen == null) return;
+  const names = new Set(s.members.map((m) => m.name));
+  let k = 0;
+  for (const p of s.posts) {
+    if (p.seq <= seen || !names.has(p.agent)) continue;
+    const to = p.to === "all" ? [...names].filter((n) => n !== p.agent) : p.to.filter((n) => names.has(n));
+    feed.swarmFx.push({ id: `p${p.seq}`, kind: p.to === "all" || !to.length ? "board" : "post", from: p.agent, to, text: p.text, at: now + 250 + FX_GAP * k++ });
+  }
+  const was = new Map(before.members.map((m) => [m.name, m.stopped]));
+  for (const m of s.members) {
+    if (m.stopped && was.get(m.name) === false && m.name !== s.leader) feed.swarmFx.push({ id: `home-${m.name}`, kind: "home", from: m.name, to: [s.leader], at: now + 250 + FX_GAP * k++ });
+  }
+  feed.swarmFx = feed.swarmFx.filter((f) => swarmPhase(f, now) !== "gone").slice(-40);
+}
+
+// A member's bee, 20 by 16 pixels at `scale`: wings beating while it works, folded and its
+// eyes shut while it waits, folded once it's done. The leader wears a crown.
+function bee(id, name, state, scale) {
+  const w = 20 * scale, h = 16 * scale, hue = hueOf(name);
+  // Each layer in a box of its own: an image placed by itself over another doesn't draw.
+  const layer = (file) => div().absolute().left(0).top(0).w(w).h(h).child(image(`${BEES}/${file}`).w(w).h(h));
+  const el = div().id(id).relative().w(w).h(h).flex_none();
+  if (state === "working") {
+    el.child(layer("wings-up.svg").loop("opacity", { from: 1, to: 0, period: 240, easing: "linear" }))
+      .child(layer("wings-down.svg").loop("opacity", { from: 0, to: 1, period: 240, easing: "linear" }));
+  } else el.child(layer("wings-down.svg"));
+  el.child(layer(`bee-${hue}${state === "waiting" ? "-asleep" : ""}.svg`));
+  return name === "coordinator" ? el.child(layer("crown.svg")) : el;
+}
+// The bee bobbing while it works, with a "z" drifting up from it while it waits.
+function hoveringBee(id, name, state, scale) {
+  const w = 20 * scale, h = 16 * scale;
+  const box = div().id(`${id}-box`).relative().w(w).h(h + 4).flex_none();
+  const inner = div().id(`${id}-bob`).absolute().left(0).top(2).child(bee(id, name, state, scale));
+  box.child(state === "working" ? inner.loop("top", { from: 3, to: 0, period: 1600 }) : inner);
+  if (state === "waiting") {
+    box.child(div().id(`${id}-z`).absolute().left(w - 4).top(-2).text_size(9).font_family(MONO).font_weight(600)
+      .loop("top", { from: 2, to: -8, period: 2800, easing: "ease-out" }).loop("opacity", { from: 0.9, to: 0, period: 2800, easing: "ease-out" })
+      .child("z"));
+  }
+  return box;
+}
+
+// The comb's cells: the middle one, then each ring around it clockwise from the top
+// (flat-topped hexagons, in axial coordinates).
+function combSlots(n) {
+  const out = [[0, 0]];
+  const turns = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
+  for (let k = 1; out.length < n; k++) {
+    let q = 0, r = -k;
+    for (const [dq, dr] of turns) for (let i = 0; i < k; i++) { out.push([q, r]); q += dq; r += dr; }
+  }
+  return out.slice(0, n);
+}
+function combLayout(n) {
+  const small = n > 7;
+  const R = small ? 36 : 52, H = R * Math.sqrt(3) / 2, W = 300, HT = small ? 316 : 280;
+  const at = ([q, r]) => [W / 2 + 1.5 * R * q, HT / 2 + Math.sqrt(3) * R * (r + q / 2)];
+  return { R, H, W, HT, scale: small ? 1.5 : 2, cells: combSlots(n).map(at), empty: combSlots(small ? 37 : 19).slice(n).map(at) };
+}
+
+// The state a member's bee and cell show: done once stopped (and the leader once the swarm
+// is), else at work or waiting.
+const memberState = (s, m) => (m.stopped || (s.done && m.name === s.leader) ? "done" : m.working ? "working" : "waiting");
+
+function swarmPanel(v, t, address, feed) {
+  const s = feed?.swarm;
+  if (!s?.members?.length) return null;
+  const now = Date.now();
+  const open = v.swarmOpen.has(address);
+  const hy = honey(t);
+  const members = s.members.slice(0, SWARM_MAX);
+  const index = new Map(members.map((m, i) => [m.name, i]));
+  const fx = (feed.swarmFx ?? []).map((f) => ({ f, phase: swarmPhase(f, now) })).filter((x) => x.phase !== "gone");
+  for (const x of fx) x.f.drawn = x.phase;
+  const groupsDone = s.groups.filter((g) => s.done || g.members.every((n) => s.members.find((m) => m.name === n)?.stopped)).length;
+  const first = s.posts[0]?.at, lastAt = s.posts[s.posts.length - 1]?.at;
+  const ran = first ? elapsed((s.done ? lastAt : now) - first) : "";
+  const fold = div().id(`swarm-fold-${address}`).flex_none().w(20).h(20).flex().items_center().justify_center()
+    .rounded(RADIUS).cursor_pointer().text_color(t.muted).hover((st) => st.text_color(t.foreground).bg(t.rowHover))
+    .on_click((_e, cx) => {
+      if (open) v.swarmOpen.delete(address); else v.swarmOpen.add(address);
+      cx.notify();
+    })
+    .child(icon(open ? "sidebar-chevron-down" : "sidebar-chevron-right", 9));
+  const pips = h_flex().flex_none().gap(2).children(s.groups.map((g, i) => svg(`${BEES}/cell.svg`).w(11).h(10).flex_none()
+    .text_color(s.done || g.members.every((n) => s.members.find((m) => m.name === n)?.stopped) ? hy.fill : t.border)
+    .id(`swarm-pip-${address}-${i}`).tooltip(g.title)));
+  const progress = h_flex().flex_none().gap(7).items_center().text_size(12).text_color(t.muted)
+    .when(s.groups.length > 0, (el) => el.child(pips))
+    .child(s.done ? "Swarm done" : s.groups.length ? `${groupsDone} of ${s.groups.length} done` : `${members.length} members`);
+  const titles = v_flex().flex_1().min_w(60).gap(2)
+    .child(div().truncate().text_size(13).font_weight(600).text_color(t.foreground).child(s.title))
+    .when(open && Boolean(s.goal), (el) => el.child(div().truncate().text_size(11.5).text_color(t.muted).child(s.goal)));
+  const bar = h_flex().w_full().gap(10).items_center().pl(12).pr(8).py(open ? 9 : 5)
+    .child(svg(`${BEES}/cell-edge.svg`).w(18).h(16).flex_none().text_color(hy.edge))
+    .child(titles)
+    .when(!open, (el) => el.child(swarmStrip(v, t, address, s, members, fx)))
+    .child(progress)
+    .when(Boolean(ran), (el) => el.child(div().flex_none().text_size(12).text_color(t.muted).child(ran)))
+    .child(fold);
+  const box = v_flex().id(`swarm-${address}`).w_full().rounded(RADIUS).bg(t.front).border(1).border_color(t.border).child(bar);
+  if (!open) return box;
+  return box.child(h_flex().w_full().border_t(1).border_color(t.border).items_start()
+    .child(swarmComb(v, t, address, s, members, index, fx, hy))
+    .child(swarmBoard(v, t, address, s, combLayout(members.length).HT)));
+}
+
+// The folded line's bees, with a dot flying from a post's writer to each member it names.
+function swarmStrip(v, t, address, s, members, fx) {
+  const SC = 1.5, step = 20 * SC + 4;
+  const x = (name) => members.findIndex((m) => m.name === name) * step + (20 * SC) / 2;
+  const row = h_flex().id(`swarm-strip-${address}`).relative().flex_none().h(34).gap(4).items_center();
+  for (const m of members) {
+    const state = memberState(s, m);
+    const cell = div().id(`swarm-sb-${address}-${m.name}`).relative().flex_none().w(20 * SC).h(34).flex().items_end().justify_center()
+      .tooltip(`${m.name}${s.tasks[m.name] ? ` · ${s.tasks[m.name]}` : ""}`);
+    // A finished member's bee sits in a honey cell.
+    if (state === "done") cell.child(svg(`${BEES}/cell.svg`).absolute().left(-2).top(3).w(34).h(29).text_color(honey(t).cap));
+    row.child(cell.child(hoveringBee(`swarm-sbee-${address}-${m.name}`, m.name, state, SC)));
+  }
+  for (const { f, phase } of fx) {
+    if (phase === "say" || phase === "fade") continue;
+    for (const to of f.to) {
+      if (x(f.from) < 0 || x(to) < 0) continue;
+      const there = phase === "fly";
+      row.child(div().id(`swarm-dot-${address}-${f.id}-${to}`).absolute().w(7).h(7).rounded(4).bg(hsl(hueOf(f.from), 75, 55))
+        .left((there ? x(to) : x(f.from)) - 3.5).top(there ? 14 : 14)
+        .transition("left", { duration: FLY, easing: "ease-in-out" }));
+    }
+  }
+  return row;
+}
+
+// The honeycomb: each member's cell, the empty ones around them, and what flies between.
+function swarmComb(v, t, address, s, members, index, fx, hy) {
+  const L = combLayout(members.length);
+  const { R, H, W, HT, scale } = L;
+  const filter = v.swarmFilter.get(address);
+  const comb = div().id(`swarm-comb-${address}`).relative().flex_none().w(W).h(HT).overflow_hidden();
+  const at = (x, y) => [x - R, y - H];
+  const shape = (file, x, y, color) => { const [l, tp] = at(x, y); return svg(`${BEES}/${file}`).absolute().left(l).top(tp).w(2 * R).h(2 * H).text_color(color); };
+  for (const [x, y] of L.empty) comb.child(shape("cell-edge.svg", x, y, alpha(t.foreground, t.dark ? 0.07 : 0.06)));
+  // The members a messenger just reached flash their edge.
+  const reached = new Set(fx.filter((x) => x.phase === "say").flatMap((x) => x.f.to));
+  members.forEach((m, i) => {
+    const [x, y] = L.cells[i];
+    const state = memberState(s, m), hue = hueOf(m.name);
+    if (state === "working") {
+      comb.child(shape("cell.svg", x, y, alpha(hsl(hue, 75, 55), 0.13)));
+      comb.child(div().id(`swarm-glow-${address}-${m.name}`).absolute().left(0).top(0).w(W).h(HT)
+        .loop("opacity", { from: 0.08, to: 0.45, period: 2200 }).child(shape("cell-glow.svg", x, y, hsl(hue, 85, 60))));
+    } else if (state === "done") {
+      comb.child(shape("cell.svg", x, y, hy.fill)).child(shape("cell-cap.svg", x, y, hy.cap));
+    } else comb.child(shape("cell.svg", x, y, t.front));
+    const edge = reached.has(m.name) ? hsl(hue, 75, 55) : state === "done" ? hy.edge : state === "working" ? alpha(hsl(hue, 70, 50), 0.6) : t.border;
+    comb.child(shape("cell-edge.svg", x, y, edge));
+    const doing = state === "done" ? "done" : state === "working" ? m.doing || "Working" : m.wake === "mentions" ? "asleep" : "waiting";
+    const [l, tp] = at(x, y);
+    const unread = state === "waiting" ? s.head - m.lastRead : 0;
+    comb.child(v_flex().id(`swarm-cell-${address}-${m.name}`).absolute().left(l + R * 0.25).top(tp + 4).w(R * 1.5).h(2 * H - 8)
+      .items_center().justify_center().gap(1).cursor_pointer()
+      .tooltip(`${m.name}${s.tasks[m.name] ? ` · ${s.tasks[m.name]}` : ""}${m.model ? ` · ${m.model}` : ""}`)
+      .on_click((_e, cx) => {
+        if (v.swarmFilter.get(address) === m.name) v.swarmFilter.delete(address); else v.swarmFilter.set(address, m.name);
+        cx.notify();
+      })
+      .child(hoveringBee(`swarm-bee-${address}-${m.name}`, m.name, state, scale))
+      .child(div().text_size(R > 40 ? 10.5 : 9.5).font_family(MONO).font_weight(600).when(filter === m.name, (el) => el.underline())
+        .text_color(state === "done" ? hy.ink : nameColor(t, m.name)).child(m.name))
+      .when(R > 40, (el) => el.child(div().max_w(R * 1.6).truncate().text_size(10).text_color(state === "done" ? hy.ink : t.muted).child(doing))));
+    if (unread > 0) {
+      comb.child(div().id(`swarm-unread-${address}-${m.name}`).absolute().left(x + R * 0.28).top(y - H + 6).h(16).min_w(16).px(4).rounded(8)
+        .flex().items_center().justify_center().bg(hsl(hue, 65, 48)).text_color("#ffffff").text_size(9.5).font_family(MONO).font_weight(600)
+        .child(String(unread)));
+    }
+  });
+  // Messengers and their trails; a post to the whole board ripples from its writer.
+  for (const { f, phase } of fx) {
+    const i = index.get(f.from);
+    if (i == null) continue;
+    const [fx0, fy0] = L.cells[i];
+    if (f.kind === "board" && (phase === "start" || phase === "fly")) {
+      const grow = phase === "fly" ? 1.7 : 1;
+      comb.child(svg(`${BEES}/cell-edge.svg`).id(`swarm-ripple-${address}-${f.id}`).absolute()
+        .left(fx0 - R * grow).top(fy0 - H * grow).w(2 * R * grow).h(2 * H * grow).text_color(hsl(hueOf(f.from), 75, 55))
+        .opacity(phase === "fly" ? 0 : 0.8)
+        .transition("left", FLY).transition("top", FLY).transition("width", FLY).transition("height", FLY).transition("opacity", FLY));
+    }
+    for (const to of f.to) {
+      const j = index.get(to);
+      if (j == null) continue;
+      const [x1, y1] = L.cells[j];
+      const trail = swarmTrail(fx0, fy0, x1, y1, hsl(hueOf(f.from), 70, 55), W, HT);
+      if (trail && phase !== "start") {
+        comb.child(div().id(`swarm-trail-${address}-${f.id}-${to}`).absolute().left(0).top(0).w(W).h(HT)
+          .opacity(phase === "fly" ? 0.9 : 0).transition("opacity", phase === "fly" ? 200 : 1400).child(trail));
+      }
+      if (phase === "start" || phase === "fly") {
+        const there = phase === "fly", sc = 1.5;
+        const [px, py] = there ? [x1, y1] : [fx0, fy0];
+        comb.child(div().id(`swarm-fly-${address}-${f.id}-${to}`).absolute().left(px - 10 * sc).top(py - 8 * sc - 6)
+          .transition("left", { duration: FLY, easing: "ease-in-out" }).transition("top", { duration: FLY, easing: "ease-out" })
+          .child(bee(`swarm-flyer-${address}-${f.id}-${to}`, f.from, "working", sc)));
+      }
+    }
+  }
+  // What the newest post said, at the cell it reached (its first, for a post to several).
+  const said = new Map();
+  const newest = fx.filter((x) => x.f.kind !== "home" && (x.phase === "say" || x.phase === "fade")).pop();
+  if (newest) said.set(newest.f.kind === "board" ? newest.f.from : newest.f.to[0], newest);
+  for (const [n, { f, phase }] of said) {
+    const j = index.get(n);
+    if (j == null) continue;
+    const [x, y] = L.cells[j];
+    const text = f.text.replace(/^\s*(?:@[\w-]+[\s,]*)+/, "").replace(/^\[done\]\s*/i, "Done: ").replace(/\s+/g, " ").trim();
+    const wb = 160, left = Math.max(2, Math.min(W - wb - 2, x - wb / 2));
+    const el = v_flex().id(`swarm-say-${address}-${f.id}-${n}`).absolute().left(left).w(wb).px(9).py(6).rounded(8)
+      .bg(t.front).border(1).border_color(alpha(hsl(hueOf(f.from), 60, 55), 0.8)).shadow_md()
+      .opacity(phase === "say" ? 1 : 0).transition("opacity", FADE)
+      .child(div().text_size(10).font_family(MONO).font_weight(600).text_color(nameColor(t, f.from)).child(f.from))
+      .child(div().max_h(30).overflow_hidden().text_size(11).line_height("15px").text_color(t.foreground).child(text.length > 110 ? `${text.slice(0, 108)}…` : text));
+    comb.child(y - H < 60 ? el.top(y + H - 10) : el.bottom(HT - (y - H) - 10));
+  }
+  return comb;
+}
+
+// A messenger's trail: a dotted arc from one cell to another.
+function swarmTrail(x0, y0, x1, y1, color, w, h) {
+  try {
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2 - 34;
+    const path = PathBuilder.stroke(2).dash_array([1.5, 5]).move_to(x0, y0).curve_to(x1, y1, cx, cy).build();
+    return globalThis.window.paint_path(path, color).absolute().left(0).top(0).w(w).h(h);
+  } catch {
+    return null;
+  }
+}
+
+// The board: this run's posts, newest first, or only one member's (to and from it).
+function swarmBoard(v, t, address, s, height) {
+  const filter = v.swarmFilter.get(address);
+  const shown = s.posts.filter((p) => !filter || p.agent === filter || p.to === "all" || p.to.includes(filter)).reverse();
+  const head = h_flex().flex_none().gap(8).items_center().px(14).pt(9).pb(6).text_size(12).text_color(t.muted).min_w(0)
+    .child(div().flex_none().font_weight(600).text_color(t.foreground).child("Board"))
+    .child(div().flex_none().child(`${s.posts.length} post${s.posts.length === 1 ? "" : "s"}`))
+    .when(Boolean(filter), (el) => el
+      .child(div().flex_1().min_w(0).truncate().child(`· ${filter}${s.tasks[filter] ? `: ${s.tasks[filter]}` : ""}`))
+      .child(div().id(`swarm-all-${address}`).flex_none().text_color(t.link).cursor_pointer().hover((st) => st.underline())
+        .on_click((_e, cx) => { v.swarmFilter.delete(address); cx.notify(); }).child("Show all")));
+  const rows = shown.map((p) => {
+    const key = `${address}-${p.seq}`, whole = v.swarmPosts.has(key);
+    const to = p.to === "all" ? [div().text_size(10.5).font_family(MONO).px(5).rounded(4).bg(t.codeBg).text_color(t.muted).child("everyone")]
+      : p.to.map((n) => div().text_size(10.5).font_family(MONO).px(5).rounded(4).bg(alpha(hsl(hueOf(n), 70, 55), 0.14)).text_color(nameColor(t, n)).child(n));
+    // Its words, less the @names it opens with (its chips name them).
+    const text = p.text.replace(/^\s*(?:@[\w-]+[\s,]*)+/, "").replace(/\s+/g, " ").trim();
+    return h_flex().id(`swarm-post-${key}`).w_full().gap(10).items_start().px(14).py(6).cursor_pointer().hover((st) => st.bg(t.rowHover))
+      .on_click((_e, cx) => { if (whole) v.swarmPosts.delete(key); else v.swarmPosts.add(key); cx.notify(); })
+      .child(div().flex_none().pt(2).child(bee(`swarm-pbee-${key}`, p.agent, "still", 1.5)))
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(h_flex().w_full().gap(6).items_center().min_w(0)
+          .child(div().flex_none().text_size(11).font_family(MONO).font_weight(600).text_color(nameColor(t, p.agent)).child(p.agent))
+          .when(to.length > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child("→")).children(to))
+          .child(div().flex_1())
+          .child(div().flex_none().text_size(10.5).font_family(MONO).text_color(t.muted)
+            .child(`#${p.seq}${p.at ? ` · ${new Date(p.at).toTimeString().slice(0, 5)}` : ""}`)))
+        .child(whole
+          ? div().text_size(12.5).line_height("18px").text_color(t.foreground).child(TextView.markdown(`swarm-md-${key}`, p.text).selectable(true))
+          : div().max_h(36).overflow_hidden().text_size(12.5).line_height("18px").text_color(t.foreground).child(text.length > 220 ? `${text.slice(0, 218)}…` : text)));
+  });
+  return v_flex().id(`swarm-board-${address}`).flex_1().min_w(0).h(height).border_l(1).border_color(t.border)
+    .child(head)
+    .child(v_flex().id(`swarm-posts-${address}`).flex_1().min_h(0).overflow_y_scroll().pb(6)
+      .children(rows.length ? rows : [div().px(14).py(10).text_size(12.5).text_color(t.muted).child(filter ? `Nothing to or from ${filter} yet.` : "Nothing posted yet.")]));
 }
 
 // A run of tool calls and reasoning: its chips in a row, and under them each open one's calls.
@@ -1691,12 +2028,13 @@ export function chat(v) {
     : starting || p.status === "blocked" ? [loading(t, starting ? `Starting ${name}…` : `${name} is asking something…`)]
     : !feed?.loaded ? [loading(t, "Loading the conversation…")]
     : p.status === "working" ? [feed?.compacting || v.compacting.get(address)?.on ? loading(t, "Compacting context…")
-      : feed?.waitingOn ? note(t, { text: `Waiting for ${feed.waitingOn} background agent${feed.waitingOn === 1 ? "" : "s"} to finish` }, "waiting")
+      : feed?.waitingOn ? note(t, { text: feed.swarm?.members?.length ? "Waiting on the swarm" : `Waiting for ${feed.waitingOn} background agent${feed.waitingOn === 1 ? "" : "s"} to finish` }, "waiting")
       : typing(t)] : [];
   const quiet = feed?.loaded && !said.length && !going.length && !tail.length && !card;
   const empty = quiet ? [h_flex().w_full().justify_center().pt(40).text_size(12.5).text_color(t.muted)
     .child(feed.path ? "Nothing said yet." : `No conversation yet. Send ${name} a message.`)] : [];
   const body = [...said, ...empty, ...going, ...tail, ...(card ? [card] : [])];
+  const swarm = swarmPanel(v, t, address, feed);
   const work = workList(v, t, address, feed);
   const queue = KINDS[target.kind].queue ? queueList(v, t, address) : null;
   const working = p.status === "working" && !starting;
@@ -1708,6 +2046,8 @@ export function chat(v) {
     .track_focus(v.chatFocus)
     .on_key_down((e, cx) => typeIntoComposer(v, address, e, cx))
     .child(viewport(v, t, address, body))
+    .when(Boolean(swarm), (el) => el.child(v_flex().id(`swarming-${address}`).flex_none().items_center().px(24).pt(6)
+      .child(div().w_full().max_w(COLUMN).child(swarm))))
     .when(Boolean(work), (el) => el.child(v_flex().id(`working-${address}`).flex_none().items_center().px(24).pt(6)
       .child(div().w_full().max_w(COLUMN).child(work))))
     .when(Boolean(queue), (el) => el.child(v_flex().id(`queued-${address}`).flex_none().items_center().px(24).pt(6)
