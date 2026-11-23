@@ -1527,11 +1527,11 @@ function swarmStrip(v, t, address, s, members, fx) {
   const row = h_flex().id(`swarm-strip-${address}`).relative().flex_none().h(34).gap(4).items_center();
   for (const m of members) {
     const state = memberState(s, m);
-    const cell = div().id(`swarm-sb-${address}-${m.name}`).relative().flex_none().w(20 * SC).h(34).flex().items_end().justify_center()
+    // The bee in the middle of the line, as drawn (its box is 2 taller below than above).
+    const cell = div().id(`swarm-sb-${address}-${m.name}`).relative().flex_none().w(20 * SC).h(34).pb(2).flex().items_center().justify_center()
       .tooltip(`${m.name}${s.tasks[m.name] ? ` · ${s.tasks[m.name]}` : ""}`);
-    // A finished member's bee sits in a honey cell, centred on the bee as drawn (its box
-    // sits at the line's foot, the bee 2 below its top; it's drawn 8 to 34 down the line).
-    if (state === "done") cell.child(svg(`${BEES}/cell.svg`).absolute().left(-1).top(7).w(32).h(28).text_color(honey(t).cap));
+    // A finished member's bee sits in a honey cell, both centred in the line.
+    if (state === "done") cell.child(svg(`${BEES}/cell.svg`).absolute().left(-1).top(3).w(32).h(28).text_color(honey(t).cap));
     row.child(cell.child(hoveringBee(`swarm-sbee-${address}-${m.name}`, m.name, state, SC)));
   }
   for (const { f, phase } of fx) {
