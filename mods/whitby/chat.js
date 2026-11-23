@@ -1091,10 +1091,34 @@ function ticks(line) {
 // chat's width.
 const TABLE = /^\s*\|?(\s*:?-+:?\s*\|)+\s*(:?-+:?\s*)?$/m;
 
-function reply(t, key, it) {
-  return h_flex().w_full().justify_start().pr(64)
-    .child(v_flex().min_w(0).when(TABLE.test(it.text ?? ""), (el) => el.flex_1()).px(14).py(9).rounded(RADIUS).bg(bubble(t)).text_color(t.foreground).text_size(13.5)
-      .child(TextView.markdown(`chat-md-${key}`, breaks(it.text || " ")).selectable(true)));
+// How long a reply's copy button shows its check once it has copied.
+const COPIED = 1500;
+
+// An agent's reply, in a grey bubble on the left. While the pointer is on its row, a button
+// just past the bubble's top right corner (in the room the row leaves on the right, so it
+// covers none of the text) copies the reply as markdown, as the agent wrote it.
+function reply(v, t, key, it) {
+  const copied = v.copied?.key === key && Date.now() - v.copied.at < COPIED;
+  const copy = div().id(`reply-copy-${key}`).absolute().top(0).right(-30).size(24).flex().items_center().justify_center()
+    .rounded(RADIUS).bg(t.front).border(1).border_color(t.border).cursor_pointer()
+    .text_color(copied ? t.word.working : t.muted).hover((s) => s.text_color(t.foreground).bg(t.rowHover))
+    .tooltip(copied ? "Copied" : "Copy as Markdown")
+    .on_click((_e, cx) => {
+      cx.write_to_clipboard(it.text ?? "");
+      v.copied = { key, at: Date.now() };
+      cx.notify();
+      cx.timer.after(COPIED, (cx) => cx.notify());
+    })
+    .child(icon(copied ? "check" : "copy", 12));
+  return h_flex().id(`reply-${key}`).w_full().justify_start().pr(64)
+    .on_hover((on, cx) => {
+      if (on) v.replyHover = key;
+      else if (v.replyHover === key) v.replyHover = null;
+      cx.notify();
+    })
+    .child(v_flex().relative().min_w(0).when(TABLE.test(it.text ?? ""), (el) => el.flex_1()).px(14).py(9).rounded(RADIUS).bg(bubble(t)).text_color(t.foreground).text_size(13.5)
+      .child(TextView.markdown(`chat-md-${key}`, breaks(it.text || " ")).selectable(true))
+      .when(v.replyHover === key || copied, (el) => el.child(copy)));
 }
 
 function toggle(v, key, cx) {
@@ -1372,7 +1396,7 @@ function messages(v, t, address, feed) {
     if (it.at && it.at - last > GAP) out.push(stamp(t, it.at, i));
     if (it.at) last = it.at;
     if (it.kind === "user") out.push(userMessage(t, it));
-    else if (it.kind === "text") out.push(reply(t, `${address}-${i}`, it));
+    else if (it.kind === "text") out.push(reply(v, t, `${address}-${i}`, it));
     else out.push(note(t, it, i));
   });
   fold();

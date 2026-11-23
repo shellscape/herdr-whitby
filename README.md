@@ -111,7 +111,8 @@ never renewed: each CLI renews its own.
 A second layout, `whitby-chat`, is Whitby with the agent page as a chat, after Grok Bot's. The
 title bar, rail, sidebar, agent header and footer are Whitby's. A Claude Code, Grok, Codex or
 Antigravity agent shows as a conversation in place of its terminal: your messages in blue on the right, its
-replies in grey on the left as markdown, and its tool calls and reasoning folded into short
+replies in grey on the left as markdown (rest the pointer on one for a button at its top right
+that copies it as Markdown), and its tool calls and reasoning folded into short
 chips, one per kind of work: "Ran 2 commands", "Edited 3 files", "Reasoning". Click a chip for
 its calls, each with what it ran and a check, a spinner or a cross; click a call for its output.
 A call still running has its own chip, "Running · …". Three dots step across while it works; once Claude Code's turn is over but it waits on subagents it left running, a line in the middle says so instead.
