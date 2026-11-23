@@ -1529,8 +1529,9 @@ function swarmStrip(v, t, address, s, members, fx) {
     const state = memberState(s, m);
     const cell = div().id(`swarm-sb-${address}-${m.name}`).relative().flex_none().w(20 * SC).h(34).flex().items_end().justify_center()
       .tooltip(`${m.name}${s.tasks[m.name] ? ` · ${s.tasks[m.name]}` : ""}`);
-    // A finished member's bee sits in a honey cell.
-    if (state === "done") cell.child(svg(`${BEES}/cell.svg`).absolute().left(-2).top(3).w(34).h(29).text_color(honey(t).cap));
+    // A finished member's bee sits in a honey cell, centred on the bee as drawn (its box
+    // sits at the line's foot, the bee 2 below its top; it's drawn 8 to 34 down the line).
+    if (state === "done") cell.child(svg(`${BEES}/cell.svg`).absolute().left(-1).top(7).w(32).h(28).text_color(honey(t).cap));
     row.child(cell.child(hoveringBee(`swarm-sbee-${address}-${m.name}`, m.name, state, SC)));
   }
   for (const { f, phase } of fx) {
