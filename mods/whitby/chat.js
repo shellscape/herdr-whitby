@@ -1435,11 +1435,11 @@ function bee(id, name, state, scale) {
   const layer = (file) => div().absolute().left(0).top(0).w(w).h(h).child(image(`${BEES}/${file}`).w(w).h(h));
   const el = div().id(id).relative().w(w).h(h).flex_none();
   if (state === "working") {
-    el.child(layer("wings-up.svg").loop("opacity", { from: 1, to: 0, period: 240, easing: "linear" }))
-      .child(layer("wings-down.svg").loop("opacity", { from: 0, to: 1, period: 240, easing: "linear" }));
-  } else el.child(layer("wings-down.svg"));
-  el.child(layer(`bee-${hue}${state === "waiting" ? "-asleep" : ""}.svg`));
-  return name === "coordinator" ? el.child(layer("crown.svg")) : el;
+    el.child(layer("wings-raised.svg").loop("opacity", { from: 1, to: 0, period: 240, easing: "linear" }))
+      .child(layer("wings-lowered.svg").loop("opacity", { from: 0, to: 1, period: 240, easing: "linear" }));
+  } else el.child(layer("wings-lowered.svg"));
+  el.child(layer(`body-${hue}${state === "waiting" ? "-asleep" : ""}.svg`));
+  return name === "coordinator" ? el.child(layer("crown-gold.svg")) : el;
 }
 // The bee bobbing while it works, with a "z" drifting up from it while it waits.
 function hoveringBee(id, name, state, scale) {
@@ -1470,7 +1470,7 @@ function combLayout(n) {
   const small = n > 7;
   const R = small ? 36 : 52, H = R * Math.sqrt(3) / 2, W = 300, HT = small ? 316 : 280;
   const at = ([q, r]) => [W / 2 + 1.5 * R * q, HT / 2 + Math.sqrt(3) * R * (r + q / 2)];
-  return { R, H, W, HT, scale: small ? 1.5 : 2, cells: combSlots(n).map(at), empty: combSlots(small ? 37 : 19).slice(n).map(at) };
+  return { R, H, W, HT, scale: small ? 1.8 : 2.4, cells: combSlots(n).map(at), empty: combSlots(small ? 37 : 19).slice(n).map(at) };
 }
 
 // The state a member's bee and cell show: done once stopped (and the leader once the swarm

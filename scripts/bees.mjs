@@ -1,13 +1,12 @@
-// Draws Whitby's swarm bees (mods/whitby/bees): pixel bees from a few round shapes, in
-// each colour a swarm member can be (Antigravity's twelve hues and the coordinator's
-// gold), awake and asleep, with their wings up and down and the coordinator's crown as
-// layers of their own. Also the comb's hexagon cells. Run: node scripts/bees.mjs
+// Draws Whitby's swarm bees (mods/whitby/bees): a round bee in each colour a swarm member
+// can be (Antigravity's twelve hues and the coordinator's gold), awake and asleep, with its
+// wings up and down and the coordinator's crown as layers of their own; and the comb's
+// hexagon cells. Each bee is 40 by 32. Run: node scripts/bees.mjs
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), "../mods/whitby/bees");
-const W = 20, H = 16;
 const HUES = [12, 150, 262, 330, 196, 228, 96, 28, 290, 175, 350, 60, 46];
 
 function hex(h, s, l) {
@@ -16,74 +15,53 @@ function hex(h, s, l) {
   const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
   return "#" + [f(0), f(8), f(4)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
 }
-const inside = (x, y, cx, cy, rx, ry) => ((x + 0.5 - cx) / rx) ** 2 + ((y + 0.5 - cy) / ry) ** 2 <= 1;
-const blank = () => Array.from({ length: H }, () => Array(W).fill("."));
-// Rings every filled pixel with an outline pixel where it meets empty space.
-function outline(g, mark = "o") {
-  const out = g.map((r) => [...r]);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    if (g[y][x] !== ".") continue;
-    if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => g[y + dy]?.[x + dx] && g[y + dy][x + dx] !== ".")) out[y][x] = mark;
-  }
-  return out;
-}
+const svg = (body) => `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="32" viewBox="0 0 40 32">${body}</svg>\n`;
 
-function body(asleep) {
-  let g = blank();
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    // The abdomen an egg, narrower at the sting; the head a ball, a line between them.
-    const ry = 3.4 * (0.78 + 0.22 * Math.min(1, Math.max(0, (x - 1) / 10)));
-    if (inside(x, y, 7.2, 10.4, 6.0, ry)) g[y][x] = x === 5 || x === 6 || x === 9 || x === 10 ? "d" : "b";
-    if (inside(x, y, 15.0, 9.6, 2.7, 2.7)) g[y][x] = "D";
-  }
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if ("bdh".includes(g[y][x]) && (g[y][x + 1] === "D" || g[y - 1]?.[x + 1] === "D")) g[y][x] = "o";
-  for (const [x, y] of [[3, 8], [4, 8], [2, 9]]) if (g[y][x] === "b") g[y][x] = "h";
-  g[10][0] = "D";
-  g = outline(g);
-  if (asleep) { g[9][15] = "c"; g[9][16] = "c"; }
-  else { g[8][15] = "e"; g[8][16] = "e"; g[9][15] = "e"; g[9][16] = "p"; }
-  for (const [x, y] of [[14, 6], [13, 5], [13, 4], [16, 6], [17, 5], [18, 4]]) g[y][x] = "o";
-  return g;
+// The body: a plump striped abdomen with a sting, a round head with an eye, two antennae.
+function bee(h, asleep, crowned) {
+  const c = {
+    body: hex(h, 82, 62), light: hex(h, 95, 82), shade: hex(h, 70, 46),
+    band: hex(h, 45, 22), line: hex(h, 45, 16), head: hex(h, 30, 20),
+  };
+  const eye = asleep
+    ? `<path d="M30.6 18.6q1.7 1.5 3.4 0" fill="none" stroke="#ffffff" stroke-width="1.3" stroke-linecap="round"/>`
+    : `<circle cx="32.3" cy="17.9" r="2.3" fill="#ffffff"/><circle cx="32.9" cy="18.2" r="1.3" fill="${c.line}"/><circle cx="33.3" cy="17.6" r="0.5" fill="#ffffff"/>`;
+  return svg(`
+<defs><clipPath id="b"><ellipse cx="17" cy="20.5" rx="11.5" ry="8.5"/></clipPath></defs>
+${crowned ? "" : `<path d="M27.6 14.2C28.4 10.6 29.6 8 31.4 6.6" fill="none" stroke="${c.line}" stroke-width="1.3" stroke-linecap="round"/>
+<path d="M30.6 14.6C32.4 11.6 34.6 9.8 37 9.2" fill="none" stroke="${c.line}" stroke-width="1.3" stroke-linecap="round"/>
+<circle cx="31.6" cy="6.4" r="1.3" fill="${c.line}"/><circle cx="37.2" cy="9.1" r="1.3" fill="${c.line}"/>`}
+<path d="M6.2 19.4L2 21.2L6.4 22.8Z" fill="${c.line}" stroke="${c.line}" stroke-width="1" stroke-linejoin="round"/>
+<g clip-path="url(#b)">
+  <rect x="4" y="11" width="26" height="20" fill="${c.body}"/>
+  <ellipse cx="17" cy="27.5" rx="13" ry="5" fill="${c.shade}"/>
+  <path d="M11.2 11v20h3.6V11zM18.6 11v20h3.6V11z" fill="${c.band}"/>
+  <ellipse cx="12.5" cy="15.6" rx="4.2" ry="2" fill="${c.light}" opacity="0.85"/>
+</g>
+<ellipse cx="17" cy="20.5" rx="11.5" ry="8.5" fill="none" stroke="${c.line}" stroke-width="1.4"/>
+<circle cx="30.8" cy="19.2" r="6" fill="${c.head}" stroke="${c.line}" stroke-width="1.4"/>
+${eye}`);
 }
-function wings(up) {
-  let g = blank();
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    if (up ? inside(x, y, 5.6, 4.6, 2.1, 3.6) || inside(x, y, 9.9, 5.4, 1.9, 2.9) : inside(x, y, 3.8, 7.6, 3.0, 1.6) || inside(x, y, 8.6, 6.8, 2.6, 1.6)) g[y][x] = "w";
-  }
-  return outline(g, "W");
-}
-function crown() {
-  const g = blank();
-  for (const [x, y] of [[13, 2], [15, 2], [17, 2], [13, 3], [14, 3], [15, 3], [16, 3], [17, 3], [13, 4], [15, 4], [17, 4]]) g[y][x] = "k";
-  g[4][14] = "K"; g[4][16] = "K";
-  return g;
-}
-function svg(g, colors) {
-  let out = "";
-  g.forEach((row, y) => {
-    for (let x = 0; x < W;) {
-      const c = row[x];
-      if (c === ".") { x++; continue; }
-      let w = 1;
-      while (x + w < W && row[x + w] === c) w++;
-      const [fill, op] = [].concat(colors[c]);
-      out += `<rect x="${x}" y="${y}" width="${w}" height="1" fill="${fill}"${op ? ` fill-opacity="${op}"` : ""}/>`;
-      x += w;
-    }
-  });
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W * 2}" height="${H * 2}" viewBox="0 0 ${W} ${H}" shape-rendering="crispEdges">${out}</svg>\n`;
-}
+// The wings, behind the body: raised, or lowered along its back.
+const wing = (d) => `<path d="${d}" fill="#d9e8f7" fill-opacity="0.85" stroke="#8ea6bf" stroke-width="1.2" stroke-linejoin="round"/>`;
+const wingsUp = svg(
+  wing("M18.6 13.6C13.4 13 10.2 9.4 10.6 5.6C11 2.4 14.6 1.4 17.2 3.4C19.8 5.4 20.4 10 18.6 13.6Z") +
+  wing("M20.4 13.8C20 9.6 22.2 5.4 25.6 4.8C28.4 4.4 29.6 7.2 28.2 9.8C26.8 12.4 23.6 13.8 20.4 13.8Z") +
+  `<path d="M13.4 5.2C14.6 6.6 15.6 8.6 16 10.4" fill="none" stroke="#ffffff" stroke-width="1" stroke-linecap="round" opacity="0.9"/>`);
+const wingsDown = svg(
+  wing("M19 13.2C14.6 14.6 9.2 14 6.2 11.6C3.8 9.6 5 6.8 8 6.8C11.6 6.8 16.6 9.6 19 13.2Z") +
+  wing("M20.8 13.2C19 10.2 19.8 7 22.6 6.2C25 5.6 26.4 7.6 25.6 9.8C24.8 11.8 23 13 20.8 13.2Z"));
+const crown = svg(`<path d="M26 14.4L25.2 8.2L28.2 10.8L30.8 6.8L33.4 10.8L36.4 8.2L35.6 14.4Z" fill="#ffcf33" stroke="#b7860b" stroke-width="1" stroke-linejoin="round"/>
+<circle cx="30.8" cy="11.9" r="1.1" fill="#e5484d"/>`);
 
 mkdirSync(OUT, { recursive: true });
 for (const h of HUES) {
-  const c = { b: hex(h, 78, 60), h: hex(h, 92, 82), d: hex(h, 48, 27), D: hex(h, 30, 17), o: hex(h, 40, 11), e: "#ffffff", p: hex(h, 40, 11), c: hex(h, 25, 55) };
-  writeFileSync(join(OUT, `bee-${h}.svg`), svg(body(false), c));
-  writeFileSync(join(OUT, `bee-${h}-asleep.svg`), svg(body(true), c));
+  writeFileSync(join(OUT, `body-${h}.svg`), bee(h, false, h === 46));
+  writeFileSync(join(OUT, `body-${h}-asleep.svg`), bee(h, true, h === 46));
 }
-const wing = { w: ["#ffffff", 0.88], W: "#93a7bd" };
-writeFileSync(join(OUT, "wings-up.svg"), svg(wings(true), wing));
-writeFileSync(join(OUT, "wings-down.svg"), svg(wings(false), wing));
-writeFileSync(join(OUT, "crown.svg"), svg(crown(), { k: "#ffd23f", K: "#e5484d" }));
+writeFileSync(join(OUT, "wings-raised.svg"), wingsUp);
+writeFileSync(join(OUT, "wings-lowered.svg"), wingsDown);
+writeFileSync(join(OUT, "crown-gold.svg"), crown);
 // The comb's cells: flat-topped hexagons, tinted where they're drawn (svg's text color).
 const pts = (r) => [0, 60, 120, 180, 240, 300].map((a) => `${(52 + r * Math.cos((a * Math.PI) / 180)).toFixed(2)},${(45 + r * Math.sin((a * Math.PI) / 180)).toFixed(2)}`).join(" ");
 const cell = (body) => `<svg xmlns="http://www.w3.org/2000/svg" width="104" height="90" viewBox="0 0 104 90">${body}</svg>\n`;
