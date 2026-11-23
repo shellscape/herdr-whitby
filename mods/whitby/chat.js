@@ -1539,8 +1539,8 @@ function swarmStrip(v, t, address, s, members, fx) {
       if (x(f.from) < 0 || x(to) < 0) continue;
       const there = phase === "fly";
       row.child(div().id(`swarm-dot-${address}-${f.id}-${to}`).absolute().w(7).h(7).rounded(4).bg(hsl(hueOf(f.from), 75, 55))
-        .left((there ? x(to) : x(f.from)) - 3.5).top(there ? 14 : 14)
-        .transition("left", { duration: FLY, easing: "ease-in-out" }));
+        .left((there ? x(to) : x(f.from)) - 3.5).top(14).opacity(there ? 1 : 0)
+        .transition("left", { duration: FLY, easing: "ease-in-out" }).transition("opacity", 150));
     }
   }
   return row;
@@ -1565,7 +1565,7 @@ function swarmComb(v, t, address, s, members, index, fx, hy) {
       comb.child(div().id(`swarm-glow-${address}-${m.name}`).absolute().left(0).top(0).w(W).h(HT)
         .loop("opacity", { from: 0.08, to: 0.45, period: 2200 }).child(shape("cell-glow.svg", x, y, hsl(hue, 85, 60))));
     } else if (state === "done") {
-      comb.child(shape("cell.svg", x, y, hy.fill)).child(shape("cell-cap.svg", x, y, hy.cap));
+      comb.child(shape("cell.svg", x, y, hy.cap));
     } else comb.child(shape("cell.svg", x, y, t.front));
     const edge = reached.has(m.name) ? hsl(hue, 75, 55) : state === "done" ? hy.edge : state === "working" ? alpha(hsl(hue, 70, 50), 0.6) : t.border;
     comb.child(shape("cell-edge.svg", x, y, edge));
@@ -1613,7 +1613,9 @@ function swarmComb(v, t, address, s, members, index, fx, hy) {
       if (phase === "start" || phase === "fly") {
         const there = phase === "fly", sc = 1.5;
         const [px, py] = there ? [x1, y1] : [fx0, fy0];
+        // Unseen till it sets off, so it never sits on its writer's bee as a second one.
         comb.child(div().id(`swarm-fly-${address}-${f.id}-${to}`).absolute().left(px - 10 * sc).top(py - 8 * sc - 6)
+          .opacity(there ? 1 : 0).transition("opacity", 150)
           .transition("left", { duration: FLY, easing: "ease-in-out" }).transition("top", { duration: FLY, easing: "ease-out" })
           .child(bee(`swarm-flyer-${address}-${f.id}-${to}`, f.from, "working", sc)));
       }
