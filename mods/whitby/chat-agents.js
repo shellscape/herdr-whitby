@@ -299,7 +299,8 @@ const GROK_WANTED = /"sessionUpdate":"(user_message_chunk|agent_message_chunk|ag
 // message. No schema ships with it. The fields the chat reads, by number:
 //
 //   1  its type: 14 your message, 15 its reply, 132 a tool's result, 101 a notice (from a
-//      task, a subagent or the swarm's board) or a note to itself
+//      task, a subagent or the swarm's board) or a note to itself, 17 an error that ended
+//      its turn (its model out of quota, say)
 //   4  its status: 8 being written, 2 running, 3 done, 7 failed, 6 stopped (you stopped it
 //      on the way), 9 waiting for your approval, 1 waiting behind one that is
 //   5  when (1, its seconds), and the call a result answers (4: 1 id, 2 name, 3 arguments)
@@ -313,7 +314,7 @@ const GROK_WANTED = /"sessionUpdate":"(user_message_chunk|agent_message_chunk|ag
 //   140 a tool's result (2, then 1: its output)
 //   148 a task it sent to the background: 1 its id, 4 its command, 7 what it's for, 8 when
 //      it started (1, its seconds)
-const AGY = { you: 14, reply: 15, result: 132, notice: 101, writing: 8, running: 2, done: 3, failed: 7, stopped: 6 };
+const AGY = { you: 14, reply: 15, result: 132, notice: 101, error: 17, writing: 8, running: 2, done: 3, failed: 7, stopped: 6 };
 // A result's status once it has one for good.
 const agyOver = (status) => status === AGY.done || status === AGY.failed || status === AGY.stopped;
 // How many of a conversation's last steps the first read takes, and how many bytes of steps a
@@ -430,8 +431,9 @@ function agyDoing(type, status, step) {
 // member's conversation, model, role, what it read last and whether it was stopped;
 // plan.json: the goal and its groups of work, where the leader wrote one; board.jsonl: every
 // post. What each member is doing comes from the end of its own conversation: at work, or
-// waiting (its turn over, or parked on the board till someone names it), as the board
-// judges it. The swarm is done when the leader's last post says "[done]", as the board's.
+// waiting (its turn over or ended in an error, or parked on the board till someone names
+// it), as the board judges it. The swarm is done when the leader's last post says "[done]",
+// as the board's.
 const SWARM_LOOK = 10_000;
 async function agySwarm(feed) {
   const id = feed.path?.match(/([0-9a-f-]{36})\.db$/)?.[1];
@@ -483,12 +485,14 @@ async function agySwarm(feed) {
     const m = roster.members[name];
     const member = { name, role: m.role ?? "worker", model: m.model ?? "", conv: m.conversation_id ?? "", wake: m.wake_mode ?? "", lastRead: Number(m.last_read_seq) || 0, stopped: Boolean(m.killed), working: false, doing: "" };
     if (!member.stopped && ID.test(member.conv)) {
-      const rows = await agySteps(`${dir}${member.conv}.db`, "idx, step_type, status, hex(step_payload)", "where idx >= (select max(idx) from steps) - 1");
+      // Its last step but notices: those are messages to it (a board post, a timer's tick),
+      // which pile up unread while it waits or after its turn ended in an error.
+      const rows = await agySteps(`${dir}${member.conv}.db`, "idx, step_type, status, hex(step_payload)", `where idx = (select max(idx) from steps where step_type != ${AGY.notice})`);
       const row = rows?.[rows.length - 1];
       if (row) {
         const [type, status, step] = [Number(row[1]), Number(row[2]), protobuf(unhex(row[3] ?? ""))];
         const parked = type === AGY.result && agyCall(pbMsg(pbMsg(step, 5), 4)).name === "swarm_wait";
-        const over = type === AGY.reply && status === AGY.done && !pbMsg(step, 20)?.get(7)?.length;
+        const over = type === AGY.error || (type === AGY.reply && status === AGY.done && !pbMsg(step, 20)?.get(7)?.length);
         member.working = !parked && !over;
         member.doing = member.working ? agyDoing(type, status, step) : "";
       }
