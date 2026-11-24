@@ -135,10 +135,10 @@ Every agent's chat is loaded in the background, so clicking one in the sidebar s
 once, and the agent bar shows the agent's icon beside its name, and the model and effort it
 runs as soon as it has started (before your first message, as its own screen shows them). A new agent shows a spinner
 while it starts. Type in the composer at the bottom: Enter sends, Shift+Enter starts a new line,
-and while the agent works the button stops it, as `ctrl-c` does, and puts your message back in the composer (Claude Code's only if it hadn't started answering). `cmd-↑` goes to the top of the conversation and
-`cmd-↓` back to the bottom; in the composer they move the cursor to the start and end of your text. A message to an agent that is starting, or
+and while the agent works the button stops it, as `ctrl-c` does, and puts your message back in the composer (Claude Code's only if it hadn't started answering), with any messages the agent was still holding. `cmd-↑` goes to the top of the conversation and
+`cmd-↓` back to the bottom; in the composer they move the cursor to the start and end of your text. A message you send shows as sent at once. One to an agent that is starting, or
 asking something in its terminal, is queued: it shows faded, marked "Queued until Claude is
-ready", and goes as soon as the agent is. Under it is the folder the agent works in, by name, with the
+ready", and goes as soon as the agent is. One the agent holds while it works (it hasn't taken it in a moment and a half later) shows faded, marked "Queued", with "Send now" where the agent has a key for that. Under the composer is the folder the agent works in, by name, with the
 full path on hover. Click it between turns to pick another folder: the agent goes on there in
 the same tab, resuming its session, and the conversation stays.
 

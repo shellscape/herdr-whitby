@@ -54,6 +54,10 @@ const QUEUE_READ = 500, QUEUE_IDLE = 2000, QUEUE_OPEN = 5000;
 const COMPACT_READ = 1000;
 // How long an answered prompt's card waits for its agent to report back.
 const ANSWER_HOLD = 20_000;
+// How long a message that went in while its agent was at work shows as sent before it shows
+// as queued, if the agent hasn't taken it by then (see outgoing); and how many sent messages
+// a stop looks for in the agent's input (see stop).
+const HELD_AFTER = 1500, SENT_KEPT = 5;
 
 const ICON_LOADER = "mods/whitby/icons/loader-circle.svg";
 
@@ -66,10 +70,11 @@ function find(node, id) {
   return null;
 }
 
-// The states in which an agent is at its own prompt or at work, so a message can go in. An
-// agent that hasn't reported yet may be showing a dialog of its own first (a trust prompt,
-// an update offer) and a blocked one is asking something: Enter would answer either.
-const READY = new Set(["idle", "working", "done"]);
+// The states in which an agent is at its own prompt or at work, so a message can go in: a
+// turn that failed (error) leaves it at its prompt too, and only a message starts it again.
+// An agent that hasn't reported yet may be showing a dialog of its own first (a trust
+// prompt, an update offer) and a blocked one is asking something: Enter would answer either.
+const READY = new Set(["idle", "working", "done", "error"]);
 
 // The agent the page shows, if it's one the chat reads: the header's pane, or a sub-agent
 // shown in it; with another pane of its tab focused (a split), the tab's agent. `ready`: at
@@ -149,7 +154,8 @@ export function initChat(v, cx) {
   v.queue = new Map();
   v.pending = new Map();
   v.flushing = new Set();
-  // The last message each agent was sent, by address, for a stop to give back (see stop).
+  // The last few messages each agent was sent (SENT_KEPT), by address, for a stop to give
+  // back (see stop).
   v.sent = new Map();
   // What each agent that's starting or asking shows on its screen ({ dialog, tail }), the
   // ones being answered now, and the ones whose free-text option you picked: the composer
@@ -310,6 +316,8 @@ function tick(v, cx) {
   // A swarm's messengers move on as their time comes (see swarmPhase).
   const fx = shown && v.feeds.get(shown)?.swarmFx;
   if (front && fx?.some((f) => swarmPhase(f, now) !== f.drawn)) cx.notify();
+  // A message the agent holds shows as queued once its time comes (see outgoing).
+  if (front && shown && (v.pending.get(shown) ?? []).some((m) => m.held && !m.heldShown && now - m.at >= HELD_AFTER)) cx.notify();
   shareAsking(v);
   shareModels(v);
 }
@@ -623,7 +631,7 @@ function startFresh(v, address, command) {
 
 // A message joins the agent's queue and goes as soon as the agent is ready (see flush): at
 // once when it's at its prompt or at work, else once it has started or you've answered
-// what it asks. Until then it shows, faded, as queued.
+// what it asks. Until then it shows, faded, as queued (see outgoing).
 function send(v, address, text, cx) {
   text = text.trim();
   if (!text) return;
@@ -654,8 +662,10 @@ function send(v, address, text, cx) {
 const COMMAND = /^\/[A-Za-z][\w:-]*(\s|$)/;
 
 // Types the queued messages into the agent's terminal, oldest first, as if you had, while
-// it's ready (READY): never into one of its dialogs. `hc send --if` refuses if its state
-// changed on the way; the message then waits for the next try, three at most.
+// it's ready (READY): never into one of its dialogs. `hc send --if` (idle or working only)
+// refuses if its state changed on the way; the message then waits for the next try, three
+// at most. One that went in while the agent was at work (as hc says) is one it may hold
+// until it's ready for it (see outgoing).
 function flush(v, address, cx) {
   const q = v.queue.get(address);
   if (!q?.length || v.flushing.has(address) || !READY.has(liveState(address))) return;
@@ -667,7 +677,7 @@ function flush(v, address, cx) {
       const m = q[0];
       const r = await lane(v, address, async () => {
         await clearCommand(v, address);
-        return hc(["send", ...(state === "done" ? [] : ["--if", state]), address, m.text]);
+        return hc(["send", ...(state === "idle" || state === "working" ? ["--if", state] : []), address, m.text]);
       }).catch((err) => ({ code: 1, stderr: String(err), stdout: "" }));
       if (r.code !== 0 && ++m.tries < 3) break;
       q.shift();
@@ -681,11 +691,13 @@ function flush(v, address, cx) {
       // agent files it as the command it ran (/new as /clear), drawn as a note. So it isn't
       // kept on screen waiting for it (see outgoing).
       if (!COMMAND.test(m.text)) {
+        let took = state;
+        try { took = JSON.parse(r.stdout).status ?? state; } catch {}
         const sent = v.pending.get(address) ?? [];
-        sent.push({ text: m.text, at: Date.now() });
+        sent.push({ text: m.text, at: Date.now(), held: took === "working" });
         v.pending.set(address, sent);
       }
-      v.sent.set(address, m.text);
+      v.sent.set(address, [...(v.sent.get(address) ?? []), m.text].slice(-SENT_KEPT));
     }
     v.flushing.delete(address);
     cx.notify();
@@ -694,40 +706,57 @@ function flush(v, address, cx) {
 
 // Stop: the agent's stop key. Codex keeps nothing of the message it was on: it goes straight
 // back in the reply box. Claude Code stopped before it answers takes your message back into
-// its input, where the next message would be typed after it. So once the message you sent
-// shows there (a moment after the stop), it is cleared from the agent's input (ctrl+u takes
-// a line's text, then its line break) and put back in the reply box.
+// its input, and an agent stopped while it holds messages you sent it at work (Claude Code,
+// Antigravity) puts those there, unsent: where the next message would be typed after them.
+// So once your messages show there (a moment after the stop), they're cleared from the
+// agent's input (ctrl+u takes a line's text, then its line break) and put back in the reply
+// box.
 function stop(v, address, kind, cx) {
   cx.spawn(async (cx) => {
+    const held = (v.pending.get(address) ?? []).some((m) => m.held);
     await hc(["interrupt", address]).catch(() => {});
-    const text = v.sent.get(address);
-    if (!text) return;
-    if (KINDS[kind]?.dropsOnStop) {
-      giveBack(v, address, text);
+    const sent = v.sent.get(address) ?? [];
+    if (!sent.length) return;
+    const k = KINDS[kind] ?? {};
+    if (k.dropsOnStop && !held) {
+      giveBack(v, address, sent.slice(-1));
       cx.notify();
       return;
     }
-    if (!KINDS[kind]?.restoresOnStop) return;
+    if (!k.restoresOnStop && !held) return;
     const flat = (x) => x.replace(/\s+/g, "");
     for (let i = 0; i < 10; i++) {
       await cx.sleep(150);
       const r = await hc(["read", address]).catch(() => null);
       const input = r?.code === 0 ? readInput(r.stdout) : null;
       if (!input?.join("").trim()) continue;
-      if (!flat(input.join("")).startsWith(flat(text).slice(0, 40))) return;
+      // Yours in it, in its order.
+      const there = flat(input.join(""));
+      const back = sent.map((text) => ({ text, at: there.indexOf(flat(text).slice(0, 40)) }))
+        .filter((x) => x.at >= 0).sort((a, b) => a.at - b.at).map((x) => x.text);
+      if (!back.length) return;
       await lane(v, address, () => hc(["keys", address, ...Array(input.length * 2).fill("ctrl+u")])).catch(() => {});
-      giveBack(v, address, text);
+      giveBack(v, address, back);
       cx.notify();
       return;
+    }
+    // Nothing came back in its input: one that keeps nothing of the message it was on
+    // gives that back still.
+    if (k.dropsOnStop) {
+      giveBack(v, address, sent.slice(-1));
+      cx.notify();
     }
   });
 }
 
-// A stopped message back in the reply box, anything typed there since after it.
-function giveBack(v, address, text) {
+// Stopped messages back in the reply box, anything typed there since after them. They're no
+// longer on their way.
+function giveBack(v, address, texts) {
   v.sent.delete(address);
+  v.pending.set(address, (v.pending.get(address) ?? []).filter((m) => !texts.includes(m.text)));
   const st = v.inputs.get(address);
   if (!st) return;
+  const text = texts.join("\n");
   setText(st, st.value().trim() ? `${text}\n${st.value()}` : text);
   v.typed.set(address, st.value());
 }
@@ -1743,25 +1772,38 @@ function messages(v, t, address, feed) {
   return out;
 }
 
-// Your messages on their way: sent ones the session doesn't have yet, then queued ones. One
-// in Grok's queue shows there instead (see queueList).
-function outgoing(v, t, address, feed, ready, name, kind) {
-  // One the agent holds while it works stays until it takes it in, however long that is.
-  const working = liveState(address) === "working";
+// Your messages on their way: sent ones the session doesn't have yet, then ones waiting to
+// go. Each shows as sent, as a moment later it almost always is, and as queued (faded, a
+// line under it) only once it is: while the agent isn't ready for it, or when it went in
+// while the agent was at work and the agent still hasn't taken it in HELD_AFTER later. An
+// agent takes most at once or at its next step, so they never show as queued. One in
+// Grok's queue shows there instead (see queueList).
+function outgoing(v, t, address, feed, name, kind) {
+  // Ready as flush goes by it: herdr-core's word, in which a failed agent is at its prompt
+  // (herdr's agent list calls it blocked).
+  const state = liveState(address);
+  const working = state === "working", ready = READY.has(state);
+  const now = Date.now();
   // It has landed once the session has a message from you with its words in it (spacing
-  // aside, wherever the agent put them).
+  // aside, wherever the agent put them). One the agent holds while it works stays until it
+  // takes it in, however long that is, and a minute after it stops working.
   const words = (x) => x.replace(/\s+/g, " ").trim();
-  const sent = (v.pending.get(address) ?? []).filter((m) => (working || Date.now() - m.at < 60_000)
-    && !feed?.items.some((it) => it.kind === "user" && it.at >= m.at - 5000 && words(it.text).includes(words(m.text).slice(0, 40))));
+  const sent = (v.pending.get(address) ?? []).filter((m) => {
+    if (working) m.workAt = now;
+    return now - Math.max(m.at, m.workAt ?? 0) < 60_000
+      && !feed?.items.some((it) => it.kind === "user" && it.at >= m.at - 5000 && words(it.text).includes(words(m.text).slice(0, 40)));
+  });
   v.pending.set(address, sent);
   const queued = v.queue.get(address) ?? [];
-  const held = (m) => !working ? [] : m.nudged ? ["Sending now…"]
+  const held = (m) => m.held && now - m.at >= HELD_AFTER;
+  for (const m of sent) if (held(m)) m.heldShown = true;
+  const line = (m) => !working ? ["Queued"] : m.nudged ? ["Sending now…"]
     : ["Queued", ...(KINDS[kind].sendNow ? [{ label: "Send now", run: (cx) => sendNow(v, address, kind, cx) }] : [])];
   const rows = KINDS[kind].queue ? v.agentQueues.get(address)?.rows ?? [] : [];
   const listed = (m) => rows.some((r) => words(r.text).includes(words(m.text.split("\n")[0]).slice(0, 30)));
   return [
-    ...sent.filter((m) => !(working && listed(m))).map((m) => userMessage(t, m, true, ...held(m))),
-    ...queued.map((m) => userMessage(t, m, true, ready ? "Sending…" : `Queued until ${name} is ready`)),
+    ...sent.filter((m) => !(working && listed(m))).map((m) => (held(m) ? userMessage(t, m, true, ...line(m)) : userMessage(t, m))),
+    ...queued.map((m) => (ready ? userMessage(t, m) : userMessage(t, m, true, `Queued until ${name} is ready`))),
   ];
 }
 
@@ -2007,7 +2049,7 @@ export function chat(v) {
   const feed = v.feeds.get(address) ?? carried(v, target);
   const name = KINDS[target.kind].name;
   const said = feed?.items.length ? messages(v, t, address, feed) : [];
-  const going = outgoing(v, t, address, feed, target.ready, name, target.kind);
+  const going = outgoing(v, t, address, feed, name, target.kind);
   // The chat stays put whatever the agent does. Below the conversation: a spinner while the
   // agent starts or its session loads, a line when it waits on its terminal (a question or
   // an approval), the dots while it answers (a spinner while it compacts its context:

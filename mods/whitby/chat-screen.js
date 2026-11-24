@@ -199,12 +199,13 @@ export function isCompacting(screen, line) {
   return (screen ?? "").split("\n").filter((l) => l.trim() && !l.startsWith("[hc]")).slice(-30).some((l) => line.test(l));
 }
 
-// What's in Claude Code's input, between the two rules at the foot of its screen: a line
-// each, the first after its "❯", the rest indented under it (a long line comes back as the
-// lines it wraps to). [""] when it's empty; null when no input shows (a dialog, say).
+// What's in Claude Code's or Antigravity's input, between the two rules at the foot of its
+// screen: a line each, the first after its "❯" (Antigravity's ">"), the rest indented under
+// it (a long line comes back as the lines it wraps to). [""] when it's empty; null when no
+// input shows (a dialog, say).
 //
 //   readInput(screen) → string[] | null
-const INPUT = /^❯ ?(.*)$/;
+const INPUT = /^[❯>] ?(.*)$/;
 
 export function readInput(screen) {
   const lines = (screen ?? "").split("\n").filter((l) => !l.startsWith("[hc]")).map((l) => l.replace(/\s+$/, ""));
