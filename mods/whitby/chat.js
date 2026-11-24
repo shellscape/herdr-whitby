@@ -1601,7 +1601,9 @@ function swarmComb(v, t, address, s, members, index, fx, hy) {
     comb.child(shape("cell-edge.svg", x, y, edge));
     const doing = state === "done" ? "done" : state === "working" ? m.doing || "Working" : m.wake === "mentions" ? "asleep" : "waiting";
     const [l, tp] = at(x, y);
-    const unread = state === "waiting" ? s.head - m.lastRead : 0;
+    // Posts for it (to it or to everyone) it hasn't read: what clicking its cell shows past its
+    // last read, not every post since.
+    const unread = state === "waiting" ? s.posts.filter((p) => p.seq > m.lastRead && p.agent !== m.name && (p.to === "all" || p.to.includes(m.name))).length : 0;
     comb.child(v_flex().id(`swarm-cell-${address}-${m.name}`).absolute().left(l + R * 0.25).top(tp + 4).w(R * 1.5).h(2 * H - 8)
       .items_center().justify_center().gap(1).cursor_pointer()
       .tooltip(`${m.name}${s.tasks[m.name] ? ` · ${s.tasks[m.name]}` : ""}${m.model ? ` · ${m.model}` : ""}`)

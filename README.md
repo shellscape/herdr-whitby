@@ -126,7 +126,7 @@ work are done and how long it has run. A bee beats its wings and bobs while its 
 and sleeps while it waits. Open it for a honeycomb beside the swarm's board: a cell for each
 member (the leader's in the middle, each group's members side by side) with its bee, its name
 and what it's doing, glowing in its colour while it works and capped with honey once it's done,
-and a count of the posts it hasn't read while it waits. Each new post sends a bee from its
+and a count of the posts to it (or to everyone) it hasn't read while it waits. Each new post sends a bee from its
 writer's cell to each member it names, along a dotted trail, and its first words show where it
 lands; a post to everyone ripples out from its writer's. The board lists this run's posts,
 newest first: click one to read it all, or click a cell for only the posts to and from that
