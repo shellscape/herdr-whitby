@@ -300,7 +300,8 @@ const GROK_WANTED = /"sessionUpdate":"(user_message_chunk|agent_message_chunk|ag
 //
 //   1  its type: 14 your message, 15 its reply, 132 a tool's result, 101 a notice (from a
 //      task, a subagent or the swarm's board) or a note to itself
-//   4  its status: 8 being written, 2 running, 3 done, 7 failed
+//   4  its status: 8 being written, 2 running, 3 done, 7 failed, 6 stopped (you stopped it
+//      on the way), 9 waiting for your approval, 1 waiting behind one that is
 //   5  when (1, its seconds), and the call a result answers (4: 1 id, 2 name, 3 arguments)
 //   19 your message (2, its text)
 //   20 its reply: 1 the text, 8 the text as it shows it, 3 its reasoning, 7 its calls
@@ -312,7 +313,9 @@ const GROK_WANTED = /"sessionUpdate":"(user_message_chunk|agent_message_chunk|ag
 //   140 a tool's result (2, then 1: its output)
 //   148 a task it sent to the background: 1 its id, 4 its command, 7 what it's for, 8 when
 //      it started (1, its seconds)
-const AGY = { you: 14, reply: 15, result: 132, notice: 101, writing: 8, running: 2, done: 3, failed: 7 };
+const AGY = { you: 14, reply: 15, result: 132, notice: 101, writing: 8, running: 2, done: 3, failed: 7, stopped: 6 };
+// A result's status once it has one for good.
+const agyOver = (status) => status === AGY.done || status === AGY.failed || status === AGY.stopped;
 // How many of a conversation's last steps the first read takes, and how many bytes of steps a
 // read takes at most (they come back as hex, twice that, and exec hands back 8 MiB); a read
 // that has more takes them in turn.
@@ -545,7 +548,7 @@ function agyStep(feed, type, status, step) {
     const c = agyCall(pbMsg(meta, 4));
     if (!c.id) return;
     const it = tool(feed, c.id, c.name, c.detail);
-    const live = status !== AGY.done && status !== AGY.failed;
+    const live = !agyOver(status);
     const task = pbMsg(step, 148), taskId = pbText(task, 1);
     if (taskId && live && !gone) {
       const command = pbText(task, 4);
@@ -553,7 +556,7 @@ function agyStep(feed, type, status, step) {
     } else if (taskId) work(feed).delete(taskId);
     if (live) return void (it.status = "running");
     const output = pbText(pbMsg(pbMsg(step, 140), 2), 1).replace(/^(Created|Completed) At: .*\n/gm, "").trim();
-    endTool(feed, c.id, status === AGY.failed ? "failed" : "done", status === AGY.failed ? pbText(pbMsg(step, 31), 2) || output : output);
+    endTool(feed, c.id, status === AGY.failed ? "failed" : status === AGY.stopped ? "stopped" : "done", status === AGY.failed ? pbText(pbMsg(step, 31), 2) || output : output);
     if (status !== AGY.done || gone) return;
     if (c.name === "invoke_subagent") {
       const child = output.match(/"conversationId":\s*"([0-9a-f-]{36})"/)?.[1];
@@ -1076,7 +1079,7 @@ export const KINDS = {
           } catch (err) { console.log(`whitby chat: antigravity step ${idx}: ${err}`); }
           changed = true;
         }
-        if (type === AGY.result && status !== AGY.done && status !== AGY.failed) s.live.set(idx, sig);
+        if (type === AGY.result && !agyOver(status)) s.live.set(idx, sig);
         else s.live.delete(idx);
         s.last = Math.max(s.last, idx);
       }
