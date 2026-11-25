@@ -1001,12 +1001,17 @@ export const KINDS = {
     is: (p) => p?.program?.key === "antigravity" || p?.app === "antigravity",
     // Stopped, it keeps nothing of your message in its input.
     dropsOnStop: true,
-    // A panel it opens under its input (/mcp, /model) takes the keys typed while it's open: a
-    // message goes nowhere (or into the panel's search), and its Enter picks the panel's row.
-    // Each panel names its keys, Esc among them, in a line of its own ("Keyboard: ↑/↓
-    // Navigate  enter Actions  esc Exit"); its menu of commands doesn't ("↑/↓ Navigate ·
-    // enter Select · tab Complete"). See closePanel.
-    panel: /^\s*Keyboard: .*\besc\b/,
+    // A panel it opens under its input (/mcp, /model, /usage) takes the keys typed while it's
+    // open: a message goes nowhere (or into the panel's search), and its Enter picks the
+    // panel's row. Each panel names its keys in a line of its own, Esc and what it does there
+    // among them ("Keyboard: ↑/↓ Navigate  enter Actions  esc Exit", "↑/↓ Scroll · … · esc
+    // Close"); its menu of commands names no Esc ("↑/↓ Navigate · enter Select · tab
+    // Complete"), its footer at work no such word ("esc to cancel"). See closePanel.
+    panel: /(?:^|\s)esc [A-Z]/,
+    // What its input shows while empty: a hint for its mode, not text ("Auto mode: edits &
+    // safe commands auto-approved (shift+tab to cycle)"). Text there the chat didn't type is
+    // taken out before a message goes in (see takeDraft).
+    emptyHint: /\(shift\+tab to cycle\)$/,
     // What takes the messages it holds while at work in at once, as one ("alt+m to send
     // immediately"): what it was running goes on in the background.
     sendNow: ["alt+m"],

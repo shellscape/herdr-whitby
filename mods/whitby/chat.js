@@ -678,6 +678,7 @@ function flush(v, address, cx) {
       const r = await lane(v, address, async () => {
         if (!(await closePanel(v, address, cx))) return { code: 1, stderr: `${KINDS[v.feeds.get(address).kind].name} has a panel open that didn't close: close it, then send again`, stdout: "" };
         await clearCommand(v, address);
+        await takeDraft(v, address, m.text);
         return hc(["send", ...(state === "idle" || state === "working" ? ["--if", state] : []), address, m.text]);
       }).catch((err) => ({ code: 1, stderr: String(err), stdout: "" }));
       if (r.code !== 0 && ++m.tries < 3) break;
@@ -910,6 +911,26 @@ async function closePanel(v, address, cx) {
     for (let j = 0; j < 20 && (panel = await look()) === was; j++) await cx.sleep(50);
   }
   return !panel;
+}
+
+// Text in the agent's input the chat didn't type (a paste that reached its terminal while
+// that had the keyboard, hidden under the chat) is a person's draft to hc: it holds a
+// message until a minute after that person's last key, longer than Herdr lets a mod's call
+// run (the call fails, and is tried again), then types the message after it. So it's taken
+// out first (ctrl+u takes a line's text, then its line break, as in stop), and put in the
+// reply box unless it's part of the message. Run in the agent's lane, after clearCommand.
+async function takeDraft(v, address, text) {
+  const hint = KINDS[v.feeds.get(address)?.kind]?.emptyHint;
+  if (!hint) return;
+  const r = await hc(["read", address]).catch(() => null);
+  const input = r?.code === 0 ? readInput(r.stdout) : null;
+  if (!input?.join("").trim() || (input.length === 1 && hint.test(input[0].trim()))) return;
+  await hc(["keys", address, ...Array(input.length * 2).fill("ctrl+u")]).catch(() => {});
+  const draft = input.join("\n").trim(), flat = (x) => x.replace(/\s+/g, "");
+  const st = v.inputs.get(address);
+  if (!st || flat(text).includes(flat(draft))) return;
+  setText(st, st.value().trim() ? `${draft}\n${st.value()}` : draft);
+  v.typed.set(address, st.value());
 }
 
 // Only the screen: the menu is on it, and a read with history above it (--lines) can be
