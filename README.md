@@ -157,7 +157,9 @@ until the prompt goes. An option that opens
 a field ("Type something.") moves there, and the composer types your answer into it. A question
 that isn't a menu shows the agent's last lines with ↑, ↓, Enter and Esc, and the composer types
 your answer. Messages otherwise go only to an agent at its prompt or at work (`hc send --if`),
-never into one of its dialogs. A shell, or an agent the chat can't read, shows its terminal.
+never into one of its dialogs. A panel Antigravity has open under its input (`/mcp`, `/model`)
+would take them instead, so the chat closes it first with Esc; one that stays open keeps the
+message back. A shell, or an agent the chat can't read, shows its terminal.
 
 In your messages, questions and notes, web addresses and a dialog's links (Claude's "Security
 guide") are links: only their words are clickable, and their address shows on hover. Paths

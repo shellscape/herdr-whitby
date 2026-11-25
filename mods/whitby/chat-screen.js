@@ -199,6 +199,18 @@ export function isCompacting(screen, line) {
   return (screen ?? "").split("\n").filter((l) => l.trim() && !l.startsWith("[hc]")).slice(-30).some((l) => line.test(l));
 }
 
+// A panel the agent has open under its input, as Antigravity draws one for /mcp or /model:
+// what's under the input's lower rule (the last rule on its screen, or one inside the panel),
+// a line of it naming the panel's keys ("Keyboard: ↑/↓ Navigate  enter Actions  esc Exit").
+// Null when none is open. `keys`: that line, the agent's (KINDS has it).
+//
+//   readPanel(screen, keys) → string | null
+export function readPanel(screen, keys) {
+  const lines = (screen ?? "").split("\n").filter((l) => !l.startsWith("[hc]"));
+  const below = lines.slice(lines.findLastIndex((l) => RULE.test(l)) + 1);
+  return below.some((l) => keys.test(l)) ? below.join("\n") : null;
+}
+
 // What's in Claude Code's or Antigravity's input, between the two rules at the foot of its
 // screen: a line each, the first after its "❯" (Antigravity's ">"), the rest indented under
 // it (a long line comes back as the lines it wraps to). [""] when it's empty; null when no

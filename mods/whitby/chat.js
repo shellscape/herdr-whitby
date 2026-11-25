@@ -16,7 +16,7 @@ import { hc, exec, home, layout, run, notify, window, terminals, panes, pickFold
 import { palette, alpha, icon, stateOf, reportOf, children, subStatus, childTitle, paneTitle, ASKING, MODEL, EFFORT, STATE, TERMINAL } from "./kit.js";
 import { current, shownIn } from "./header.js";
 import { KINDS, kindOf, unlisted, fromAgent } from "./chat-agents.js";
-import { readDialog, answerKeys, screenTail, readPalette, readQueue, isCompacting, readInput, LINKS } from "./chat-screen.js";
+import { readDialog, answerKeys, screenTail, readPalette, readQueue, isCompacting, readInput, readPanel, LINKS } from "./chat-screen.js";
 
 const MONO = "Geist Mono";
 // Whitby's corners: 4px on bubbles, cards and controls (only status dots are round).
@@ -676,6 +676,7 @@ function flush(v, address, cx) {
       if (!READY.has(state)) break;
       const m = q[0];
       const r = await lane(v, address, async () => {
+        if (!(await closePanel(v, address, cx))) return { code: 1, stderr: `${KINDS[v.feeds.get(address).kind].name} has a panel open that didn't close: close it, then send again`, stdout: "" };
         await clearCommand(v, address);
         return hc(["send", ...(state === "idle" || state === "working" ? ["--if", state] : []), address, m.text]);
       }).catch((err) => ({ code: 1, stderr: String(err), stdout: "" }));
@@ -769,6 +770,7 @@ function sendNow(v, address, kind, cx) {
   for (const x of v.pending.get(address) ?? []) x.nudged = true;
   cx.spawn(async (cx) => {
     await lane(v, address, async () => {
+      if (!(await closePanel(v, address, cx))) return;
       await clearCommand(v, address);
       await hc(["keys", address, ...k.sendNow]);
     }).catch((err) => console.log(`whitby chat: ${address}: ${err}`));
@@ -889,6 +891,27 @@ async function clearCommand(v, address) {
   Object.assign(s, { typed: "", rows: [] });
 }
 
+// Closes a panel the agent has open under its input (Antigravity's /mcp or /model: see
+// KINDS' panel), which takes what the chat types into it: Esc, and again while a panel still
+// shows once its screen has changed (the first can just back out of a row's actions), three
+// at most. Esc goes in only while one shows: at the agent's prompt it can stop its turn.
+// Whether none is open now. Run in the agent's lane.
+async function closePanel(v, address, cx) {
+  const keys = KINDS[v.feeds.get(address)?.kind]?.panel;
+  if (!keys) return true;
+  const look = async () => {
+    const r = await hc(["read", address]).catch(() => null);
+    return r?.code === 0 ? readPanel(r.stdout, keys) : null;
+  };
+  let panel = await look();
+  for (let i = 0; panel && i < 3; i++) {
+    const was = panel;
+    await hc(["keys", address, "esc"]).catch(() => {});
+    for (let j = 0; j < 20 && (panel = await look()) === was; j++) await cx.sleep(50);
+  }
+  return !panel;
+}
+
 // Only the screen: the menu is on it, and a read with history above it (--lines) can be
 // seconds behind for an agent; the screen alone is current within milliseconds.
 async function readSlash(address, cx) {
@@ -909,7 +932,7 @@ function syncSlash(v, address, cx) {
     try {
       await lane(v, address, async () => {
         s.typed = want;
-        await hc(["keys", address, "ctrl+u", ...want]);
+        if (await closePanel(v, address, cx)) await hc(["keys", address, "ctrl+u", ...want]);
       });
       s.rows = want ? await readSlash(address, cx) : [];
     } catch (err) {
