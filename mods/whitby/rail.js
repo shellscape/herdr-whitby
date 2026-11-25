@@ -12,8 +12,10 @@ const FADE = { duration: 150, easing: "ease-out" };
 
 // GitHub's status from githubstatus.com, read at once and then every two minutes, into
 // v.github = { level, tip }. The level is "outage" while a component reports a partial or
-// major outage; "incident" while an incident is open or a component runs degraded; else
-// "normal". It is "unknown" before the first reading and after a failed one.
+// major outage, or an open incident's impact is major or critical (the page draws it red
+// till it's resolved, its components back up meanwhile); "incident" while another incident
+// is open or a component runs degraded; else "normal". It is "unknown" before the first
+// reading and after a failed one.
 export function initRail(v, cx) {
   v.github = { level: "unknown", tip: "GitHub: reading status…" };
   const read = (cx) => cx.spawn(async (cx) => {
@@ -21,9 +23,10 @@ export function initRail(v, cx) {
       const res = await fetch("https://www.githubstatus.com/api/v2/summary.json");
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = await res.json();
-      const parts = d.components ?? [];
-      const open = (d.incidents ?? []).map((i) => i.name);
-      const level = parts.some((c) => c.status === "partial_outage" || c.status === "major_outage") ? "outage"
+      const parts = d.components ?? [], incidents = d.incidents ?? [];
+      const open = incidents.map((i) => i.name);
+      const level = parts.some((c) => c.status === "partial_outage" || c.status === "major_outage")
+        || incidents.some((i) => i.impact === "major" || i.impact === "critical") ? "outage"
         : open.length || parts.some((c) => c.status === "degraded_performance") ? "incident" : "normal";
       v.github = { level, tip: `GitHub: ${open.join(" · ") || d.status?.description || "All Systems Operational"}` };
     } catch {
