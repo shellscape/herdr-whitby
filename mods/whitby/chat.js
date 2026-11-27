@@ -510,10 +510,11 @@ function refresh(v, feed, address, cx) {
         feed.effort = await effort(feed.path).catch(() => feed.effort);
         feed.effortAt = Date.now();
       }
-      // Until it has a session file, the model and effort its screen shows (all along, for
-      // one whose session doesn't name its model).
+      // Until its session file names them, the model and effort its screen shows (all along,
+      // for one whose session doesn't name its model). Codex names them once a turn: a turn
+      // longer than the part of the file the chat reads (TAIL) leaves them out.
       const { screenModel, modelOnScreen } = KINDS[feed.kind];
-      if (screenModel && (modelOnScreen || (!feed.path && !feed.model)) && Date.now() - feed.screenAt >= MODEL_READ) {
+      if (screenModel && (modelOnScreen || !feed.model) && Date.now() - feed.screenAt >= MODEL_READ) {
         const r = await hc(["read", address]).catch(() => null);
         feed.onScreen = (r?.stdout && screenModel(r.stdout)) || feed.onScreen;
         feed.screenAt = Date.now();
