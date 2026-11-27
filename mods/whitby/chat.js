@@ -1068,6 +1068,23 @@ function link(t, id, label, url, o) {
       .hover((s) => s.underline()).on_click(() => exec("open", [url])).child(label));
 }
 
+// A link clicked in an agent's words. Herdr opens only a web address there; a file the agent
+// links ("[Findings](/…/1-review.md)", "src/a.ts:12", "file:///…") opens as a terminal's
+// link does: with its app, a line number after it dropped, a relative path from the agent's
+// folder. Other addresses open nothing.
+function openLink(url) {
+  if (URL.test(url)) return void exec("open", [url]).catch(() => {});
+  if (/^[a-z][\w+.-]+:(?!\d)/i.test(url) && !/^file:/i.test(url)) return;
+  let path = url;
+  if (/^file:/i.test(url)) {
+    try { path = decodeURIComponent(url.replace(/^file:(\/\/[^/]*)?/i, "")); } catch { return; }
+  }
+  path = path.replace(/#.*$/, "").replace(/(:\d+){1,2}$/, "");
+  if (path.startsWith("~/")) path = home() + path.slice(1);
+  else if (!path.startsWith("/")) path = `${chatTarget()?.cwd ?? home()}/${path}`;
+  exec("open", [path]).catch(() => {});
+}
+
 function word(t, id, w, o) {
   const trail = w.match(TRAIL)?.[0] ?? "";
   const core = trail ? w.slice(0, -trail.length) : w;
@@ -1211,7 +1228,7 @@ function reply(v, t, key, it) {
       cx.notify();
     })
     .child(v_flex().relative().min_w(0).when(TABLE.test(it.text ?? ""), (el) => el.flex_1()).px(14).py(9).rounded(RADIUS).bg(bubble(t)).text_color(t.foreground).text_size(13.5)
-      .child(TextView.markdown(`chat-md-${key}`, breaks(it.text || " ")).selectable(true))
+      .child(TextView.markdown(`chat-md-${key}`, breaks(it.text || " ")).selectable(true).on_link_click(openLink))
       .when(v.replyHover === key || copied, (el) => el.child(copy)));
 }
 
@@ -1757,7 +1774,7 @@ function swarmBoard(v, t, address, s, height) {
           .child(div().flex_none().text_size(10.5).font_family(MONO).text_color(t.muted)
             .child(`#${p.seq}${p.at ? ` · ${new Date(p.at).toTimeString().slice(0, 5)}` : ""}`)))
         .child(whole
-          ? div().text_size(12.5).line_height("18px").text_color(t.foreground).child(TextView.markdown(`swarm-md-${key}`, p.text).selectable(true))
+          ? div().text_size(12.5).line_height("18px").text_color(t.foreground).child(TextView.markdown(`swarm-md-${key}`, p.text).selectable(true).on_link_click(openLink))
           : div().max_h(36).overflow_hidden().text_size(12.5).line_height("18px").text_color(t.foreground).child(text.length > 220 ? `${text.slice(0, 218)}…` : text)));
   });
   return v_flex().id(`swarm-board-${address}`).flex_1().min_w(0).h(height).border_l(1).border_color(t.border)
