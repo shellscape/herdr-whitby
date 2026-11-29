@@ -188,8 +188,9 @@ export function initChat(v, cx) {
   v.lift = 0;
   v.viewH = 0;
   v.contentH = 0;
-  // Each agent's conversation height, as it was when you left it (see viewport).
-  v.heights = new Map();
+  // Each agent's conversation height and how far up you'd scrolled it, as they were when you
+  // left it ({ height, lift }, see viewport).
+  v.views = new Map();
   // The agent's slash-command menu, by agent (see syncSlash), and each agent's input taking
   // one thing at a time (see lane).
   v.slash = new Map();
@@ -1947,13 +1948,15 @@ function screenCard(v, t, address, name, tail) {
 // it would jump for a frame, until its new height came back).
 // Switching agents, the chat starts from the height the agent's conversation had when you
 // left it: with none, it would sit at the top for a frame, oldest messages showing, then drop
-// to the newest. A conversation not yet measured stays hidden for that first frame.
+// to the newest. A conversation not yet measured stays hidden for that first frame. It comes
+// back scrolled where you left it, holding its top edge as it takes in what came meanwhile.
 function viewport(v, t, address, body) {
   if (v.viewOf !== address) {
-    if (v.viewOf) v.heights.set(v.viewOf, v.contentH);
+    if (v.viewOf) v.views.set(v.viewOf, { height: v.contentH, lift: v.lift });
     v.viewOf = address;
-    v.lift = 0;
-    v.contentH = v.heights.get(address) ?? 0;
+    const was = v.views.get(address);
+    v.lift = was?.lift ?? 0;
+    v.contentH = was?.height ?? 0;
   }
   const room = Math.max(0, v.contentH - v.viewH);
   v.lift = Math.min(v.lift, room);
