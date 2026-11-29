@@ -181,7 +181,11 @@ What it reads and runs, for each Claude Code, Grok, Codex and Antigravity agent 
 
 - Claude Code: `~/.claude/sessions/<pid>.json` for the session, then that session's transcript
   in `~/.claude/projects/`.
-- Grok: `~/.grok/active_sessions.json`, then the session's `updates.jsonl`.
+- Grok: `~/.grok/active_sessions.json`, then the session's `updates.jsonl`. Its queue, off its
+  screen (`hc read`): Grok lists three messages at a time, so scrolling the chat's list of them
+  presses ↑ and ↓ in Grok's queue, and a second after your last scroll Esc, Ctrl+; and Space
+  give its input the keyboard back. Meanwhile a message typed into Grok from elsewhere lands in
+  its queue, not its input.
 - Codex: the first line of the newest rollouts in `~/.codex/sessions/`, then the one for the
   agent's folder (or, once it has moved folders, the one its session ID names). Two Codex
   agents in one folder both show the newest one.

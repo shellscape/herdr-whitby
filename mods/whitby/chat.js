@@ -47,8 +47,9 @@ const HOLD = 400;
 // question shows in the chat (chat-screen.js).
 const SCREEN = 500, SCREEN_BACKGROUND = 2000;
 // How often the shown agent's queue is read off its screen (Grok's): at work, else; and how
-// long after opening it there (it was folded) before trying again.
-const QUEUE_READ = 500, QUEUE_IDLE = 2000, QUEUE_OPEN = 5000;
+// long after opening it there (it was folded) before trying again; and how long after your
+// last scroll of its list the keyboard goes back to its input (see scrollQueue).
+const QUEUE_READ = 500, QUEUE_IDLE = 2000, QUEUE_OPEN = 5000, QUEUE_HOLD = 1000;
 // How often the shown agent's status line is read while it works, for whether it's
 // compacting its context (see KINDS' compacting).
 const COMPACT_READ = 1000;
@@ -179,10 +180,14 @@ export function initChat(v, cx) {
   v.swarmFilter = new Map();
   v.swarmPosts = new Set();
   // The queue each agent shows on its screen (Grok's, see readQueue), the queue lists you
-  // folded (each starts open), and the row being sent now, by agent (see queueList).
+  // folded (each starts open), and the row being sent now, by agent (see queueList); the
+  // scrolling of each one's list under way, and the wheel's travel short of a row (see
+  // scrollQueue).
   v.agentQueues = new Map();
   v.queueShut = new Set();
   v.pushing = new Map();
+  v.queueScroll = new Map();
+  v.queueWheel = new Map();
   // Agents at work that their status line says are compacting their context, by address.
   v.compacting = new Map();
   v.lift = 0;
@@ -373,7 +378,8 @@ function readScreen(v, address, cx) {
 }
 
 // Reads the queue the agent lists above its input (Grok's, see readQueue). Folded there, its
-// rows don't show: it's opened (Ctrl+;, its queue key), at most once every QUEUE_OPEN.
+// rows don't show: it's opened (Ctrl+;, its queue key), at most once every QUEUE_OPEN, and
+// not while you scroll it (scrollQueue folds and opens it itself).
 function readAgentQueue(v, address, cx) {
   const before = v.agentQueues.get(address);
   v.agentQueues.set(address, { count: 0, rows: [], openedAt: 0, ...before, reading: true });
@@ -381,7 +387,7 @@ function readAgentQueue(v, address, cx) {
     const r = await hc(["read", address]).catch(() => ({ code: 1, stdout: "" }));
     const q = (r.code === 0 ? readQueue(r.stdout) : null) ?? { count: 0, folded: false, rows: [] };
     const next = { ...q, readAt: Date.now(), reading: false, openedAt: before?.openedAt ?? 0 };
-    if (q.folded && q.count && next.readAt - next.openedAt >= QUEUE_OPEN) {
+    if (q.folded && q.count && !v.queueScroll.has(address) && next.readAt - next.openedAt >= QUEUE_OPEN) {
       next.openedAt = next.readAt;
       lane(v, address, () => hc(["keys", address, "ctrl+;"])).catch(() => {});
     }
@@ -793,20 +799,7 @@ function pushQueued(v, address, row, cx) {
   v.pushing.set(address, row.n);
   cx.notify();
   cx.spawn(async (cx) => {
-    let screen = "";
-    const look = async () => {
-      await cx.sleep(60);
-      const r = await hc(["read", address]).catch(() => ({ code: 1, stdout: "" }));
-      screen = r.code === 0 ? r.stdout : "";
-      return readQueue(screen) ?? { count: 0, rows: [] };
-    };
-    const picked = (q) => q.rows.find((r) => r.picked);
-    const toInput = async () => {
-      const foot = screen.split("\n").filter((l) => l.trim() && !l.startsWith("[hc]")).pop() ?? "";
-      if (!/\bSpace:prompt\b/.test(foot)) return false;
-      await hc(["keys", address, "space"]);
-      return true;
-    };
+    const { look, picked, toInput } = queuePane(address, cx);
     // The picked row is cut shorter (its buttons take the room): the same row starts alike.
     const same = (a, b) => {
       const [x, y] = [a, b].map((s) => s.replace(/…$/, ""));
@@ -842,6 +835,85 @@ function pushQueued(v, address, row, cx) {
       await toInput();
     }).catch((err) => console.log(`whitby chat: ${address}: ${err}`));
     v.pushing.delete(address);
+    const q = v.agentQueues.get(address);
+    if (q) q.readAt = 0;
+    cx.notify();
+  });
+}
+
+// Grok's queue pane, worked from its screen: look() reads its queue again (a moment after the
+// last key, for it to land), picked(q) is the row picked in its pane, and toInput() takes the
+// keyboard from its conversation back to its input (Space, while its footer says
+// "Space:prompt", as it does once its queue empties or folds).
+function queuePane(address, cx) {
+  let screen = "";
+  return {
+    async look() {
+      await cx.sleep(60);
+      const r = await hc(["read", address]).catch(() => ({ code: 1, stdout: "" }));
+      screen = r.code === 0 ? r.stdout : "";
+      return readQueue(screen) ?? { count: 0, rows: [] };
+    },
+    picked: (q) => q.rows.find((r) => r.picked),
+    async toInput() {
+      const foot = screen.split("\n").filter((l) => l.trim() && !l.startsWith("[hc]")).pop() ?? "";
+      if (!/\bSpace:prompt\b/.test(foot)) return false;
+      await hc(["keys", address, "space"]);
+      return true;
+    },
+  };
+}
+
+// Scrolling Grok's queue, which lists three of its messages at a time (see readQueue): the
+// wheel on the chat's list moves Grok's, a row a step, as ↑ and ↓ do in its queue pane (which
+// keeps the picked row in the middle of the three). ↑ from its empty input picks the last
+// row. The keys wait their turn in its lane, and hold it while you scroll. QUEUE_HOLD after
+// your last step the keyboard goes back to its input, the list left where you scrolled it:
+// Esc (which folds the queue, the keyboard on its conversation), Ctrl+; (opens it again),
+// then Space; ↓ out of the list would scroll it back down. Till then, a message typed into
+// Grok from elsewhere lands in its queue pane, not its input.
+function scrollQueue(v, address, steps, cx) {
+  const going = v.queueScroll.get(address);
+  if (going) return void Object.assign(going, { steps: going.steps + steps, at: Date.now() });
+  const s = { steps, at: Date.now() };
+  v.queueScroll.set(address, s);
+  cx.spawn(async (cx) => {
+    const { look, picked, toInput } = queuePane(address, cx);
+    const top = (q) => q.rows[0]?.n ?? 1;
+    await lane(v, address, async () => {
+      await clearCommand(v, address);
+      let q = await look();
+      while (s.steps || Date.now() - s.at < QUEUE_HOLD) {
+        if (!s.steps) { await cx.sleep(100); continue; }
+        const want = Math.max(1, Math.min(q.count - q.rows.length + 1, top(q) + s.steps));
+        s.steps = 0;
+        if (q.folded || want === top(q)) continue;
+        if (!picked(q)) {
+          if (await toInput()) q = await look();
+          await hc(["keys", address, "up"]);
+          q = await look();
+        }
+        for (let i = 0; i <= q.count && picked(q) && top(q) !== want; i++) {
+          const up = top(q) > want;
+          // ↑ on its top row goes on into its history, ↓ on its last back to its input.
+          if (picked(q).n === (up ? 1 : q.count)) break;
+          await hc(["keys", address, up ? "up" : "down"]);
+          q = await look();
+        }
+        v.agentQueues.set(address, { ...v.agentQueues.get(address), ...q, readAt: Date.now() });
+        cx.notify();
+      }
+      if (picked(q)) {
+        await hc(["keys", address, "esc"]);
+        q = await look();
+        if (q.folded) {
+          await hc(["keys", address, "ctrl+;"]);
+          q = await look();
+        }
+      }
+      await toInput();
+    }).catch((err) => console.log(`whitby chat: ${address}: ${err}`));
+    v.queueScroll.delete(address);
     const q = v.agentQueues.get(address);
     if (q) q.readAt = 0;
     cx.notify();
@@ -1355,12 +1427,15 @@ function elapsed(ms) {
 // Grok's queue, under the background-work list: the messages it holds while it works, as
 // its terminal lists them (see readQueue), each with Send now (see pushQueued), which stops
 // its turn and runs that message next. Open as it starts; its chevron, in the same place
-// open or folded, folds it to one line: how many are queued.
+// open or folded, folds it to one line: how many are queued. Grok lists three at a time:
+// with more, the wheel scrolls its list (see scrollQueue), and an arrow under the rows
+// points down while there's more below, up once you're at the bottom, as the
+// background-work list's does.
 function queueList(v, t, address) {
   const q = v.agentQueues.get(address);
   if (!q?.count) return null;
   const shut = v.queueShut.has(address) || !q.rows.length;
-  const box = v_flex().id(`queue-${address}`).relative().w_full().rounded(RADIUS).bg(t.front).border(1).border_color(t.border).py(4);
+  const box = v_flex().id(`queue-${address}`).relative().w_full().rounded(RADIUS).bg(t.front).border(1).border_color(t.border).pt(4);
   const fold = div().id(`queue-fold-${address}`).absolute().top(4 + (WORK_ROW - 20) / 2).right(6).w(20).h(20).flex().items_center().justify_center()
     .rounded(RADIUS).cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground).bg(t.rowHover))
     .on_click((_e, cx) => {
@@ -1372,18 +1447,30 @@ function queueList(v, t, address) {
   const line = () => h_flex().h(WORK_ROW).pl(10).pr(30).gap(8).items_center().text_size(12)
     .child(div().flex_none().w(12).flex().justify_center().text_color(t.muted).child(icon("clock", 12)));
   if (shut) {
-    return box.child(line().child(div().flex_none().font_weight(500).text_color(t.foreground)
+    return box.pb(4).child(line().child(div().flex_none().font_weight(500).text_color(t.foreground)
       .child(`${q.count} queued message${q.count === 1 ? "" : "s"}`))).child(fold);
   }
   const pushing = v.pushing.get(address);
-  return box.children(q.rows.map((r) => line().id(`queue-${address}-${r.n}`).flex_none()
-      .child(div().flex_none().w(22).text_size(11).text_color(t.muted).child(`#${r.n}`))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(r.text))
-      .child(pushing === r.n ? div().flex_none().text_size(11.5).text_color(t.muted).child("Sending now…")
-        : div().id(`queue-${address}-${r.n}-now`).flex_none().text_size(11.5).text_color(t.link)
-          .when(!pushing, (el) => el.cursor_pointer().hover((s) => s.underline()).on_click((_e, cx) => pushQueued(v, address, r, cx)))
-          .opacity(pushing ? 0.5 : 1)
-          .child("Send now"))))
+  const rows = q.rows.map((r) => line().id(`queue-${address}-${r.n}`).flex_none()
+    .child(div().flex_none().w(22).text_size(11).text_color(t.muted).child(`#${r.n}`))
+    .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(r.text))
+    .child(pushing === r.n ? div().flex_none().text_size(11.5).text_color(t.muted).child("Sending now…")
+      : div().id(`queue-${address}-${r.n}-now`).flex_none().text_size(11.5).text_color(t.link)
+        .when(!pushing, (el) => el.cursor_pointer().hover((s) => s.underline()).on_click((_e, cx) => pushQueued(v, address, r, cx)))
+        .opacity(pushing ? 0.5 : 1)
+        .child("Send now")));
+  if (q.count <= q.rows.length) return box.pb(4).children(rows).child(fold);
+  // A row a step, the wheel's travel short of one kept for the next.
+  const wheel = (e, cx) => {
+    const travel = (v.queueWheel.get(address) ?? 0) + e.delta.y;
+    const steps = Math.trunc(travel / WORK_ROW);
+    v.queueWheel.set(address, travel - steps * WORK_ROW);
+    if (steps) scrollQueue(v, address, -steps, cx);
+  };
+  return box
+    .child(v_flex().id(`queue-rows-${address}`).on_scroll_wheel(wheel).children(rows))
+    .child(h_flex().id(`queue-more-${address}`).flex_none().h(WORK_EDGE).justify_center().items_center().text_color(t.muted)
+      .child(icon(q.rows[q.rows.length - 1].n < q.count ? "sidebar-chevron-down" : "chevron-up", 9)))
     .child(fold);
 }
 
