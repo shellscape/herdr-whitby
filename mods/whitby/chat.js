@@ -255,14 +255,15 @@ function chatAgents() {
 }
 
 // Each agent gets its composer and its conversation before you click it, so the chat is
-// there at once. The shown one is read often, the rest now and then; while the window is
-// behind others, only first loads happen. Queued messages go whenever their agent is ready.
+// there at once. The shown one is read often, the rest now and then; while the window is out
+// of sight, only first loads happen. Queued messages go whenever their agent is ready.
 function tick(v, cx) {
   if (!find(layout(), "agent-view")) return;
   // The chat or the terminal, as the shown agent's view is set (see showChat).
   showChat(v);
   const shown = chatTarget()?.address;
-  const front = window()?.active !== false;
+  // In front, or on screen while another app has the keyboard: the chat is there to be watched.
+  const front = window()?.active !== false || window()?.visible === true;
   const now = Date.now();
   for (const a of chatAgents()) {
     if (!v.inputs.has(a.address)) composer(v, a.address);
@@ -289,7 +290,8 @@ function tick(v, cx) {
       const c = v.compacting.get(a.address);
       if (!c?.reading && now - (c?.readAt ?? 0) >= COMPACT_READ) readCompacting(v, a.address, a.kind, cx);
     }
-    // Behind other windows, only a first load: the rest waits until you come back.
+    // Out of sight (minimized, hidden, covered or on another Space), only a first load: the
+    // rest waits until you come back.
     if (!front && feed.loaded) continue;
     if (!feed.reading && now - feed.readAt >= (a.address === shown ? SHOWN : BACKGROUND)) refresh(v, feed, a.address, cx);
   }

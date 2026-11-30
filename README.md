@@ -199,7 +199,8 @@ What it reads and runs, for each Claude Code, Grok, Codex and Antigravity agent 
 - Each session's file is found by its ID (`ls`), since a session moved to another folder keeps
   writing to the file it started in.
 - `hc get` once every 10 seconds, and `stat` and `tail` on the session file, every 0.6 seconds
-  for the agent shown and every 4 seconds for the others, while the window is in front.
+  for the agent shown and every 4 seconds for the others, while the window is on screen (even
+  with another app in front).
 - While an agent starts or is blocked, `hc read` of its screen every 0.5 seconds (every 2 for
   agents not shown), and `hc keys` when you answer it.
 - It sends with `hc send` and stops with `hc interrupt`. Moving folders opens the agent's CLI
