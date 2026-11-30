@@ -498,7 +498,7 @@ function refresh(v, feed, address, cx) {
         // A restarted agent (resumed) is read again, for what went with its last process.
         const startedAt = (await KINDS[feed.kind].started?.(info).catch(() => 0)) ?? 0;
         if (path !== feed.path || startedAt !== feed.startedAt) {
-          Object.assign(feed, newFeed(feed.kind), { path, startedAt, reading: true });
+          Object.assign(feed, newFeed(feed.kind), { path, startedAt, reading: true, readStart: feed.readStart });
           changed = true;
         }
         feed.foundAt = Date.now();
