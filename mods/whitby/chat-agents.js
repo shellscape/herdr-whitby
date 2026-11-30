@@ -367,14 +367,18 @@ const pbText = (m, n) => (pbField(m, n) instanceof Uint8Array ? utf8(pbField(m, 
 
 // The conversation's steps (the columns asked for, in order). Read as SQLite reads a file
 // another process writes to; when Antigravity has it shut (it opens it to write, then shuts
-// it, its WAL files with it, and SQLite can't read it so), as a file that stays put.
+// it, its WAL files with it, and SQLite can't read it so), as a file that stays put. Never
+// so while its WAL is there: its newest steps are in the WAL, and the file alone is older
+// (the chat would show the conversation as it was). Null then, to read it again next time.
 async function agySteps(path, columns, where) {
   const sql = `select ${columns} from steps ${where} order by idx`;
-  for (const db of [path, `file:${path}?immutable=1`]) {
-    const r = await exec("sqlite3", ["-readonly", "-separator", "\t", db, sql]).catch(() => null);
-    if (r?.code === 0) return r.stdout.split("\n").filter(Boolean).map((l) => l.split("\t"));
-  }
-  return null;
+  const rows = (r) => r.stdout.split("\n").filter(Boolean).map((l) => l.split("\t"));
+  const live = await exec("sqlite3", ["-readonly", "-separator", "\t", path, sql]).catch(() => null);
+  if (live?.code === 0) return rows(live);
+  // test -e: 1 when there's no WAL.
+  if ((await exec("test", ["-e", `${path}-wal`]).catch(() => null))?.code !== 1) return null;
+  const shut = await exec("sqlite3", ["-readonly", "-separator", "\t", `file:${path}?immutable=1`, sql]).catch(() => null);
+  return shut?.code === 0 ? rows(shut) : null;
 }
 
 // A call: its id, its name and what it works on as the chat shows them, and its arguments.
@@ -495,6 +499,10 @@ async function agySwarm(feed) {
         const over = type === AGY.error || (type === AGY.reply && status === AGY.done && !pbMsg(step, 20)?.get(7)?.length);
         member.working = !parked && !over;
         member.doing = member.working ? agyDoing(type, status, step) : "";
+      } else if (!rows) {
+        // Not read this time (see agySteps): as it was.
+        const was = feed.swarm?.members?.find((x) => x.name === name);
+        if (was) Object.assign(member, { working: was.working, doing: was.doing });
       }
     }
     members.push(member);

@@ -31,6 +31,10 @@ const TAIL = 1_500_000, KEEP = 400;
 // SHOWN has passed and every other chat agent's when BACKGROUND has (so a click shows it at
 // once), and looks for a session's file again after REFIND (a new session after /clear).
 const TICK = 200, SHOWN = 600, BACKGROUND = 4000, REFIND = 10_000;
+// A read that isn't back after STUCK never will be (Herdr leaves a cancelled task's promise
+// pending for ever): the chat then reads that agent afresh (see tick). Each of a read's
+// commands has 30 seconds at most.
+const STUCK = 120_000;
 // How often the shown agent's subagents at work are read (see KINDS.claude.subagents).
 const SUBAGENTS = 2000;
 // How often an agent's reasoning effort is read, where its session file doesn't say it
@@ -243,7 +247,7 @@ function bytes(s) {
 }
 
 function newFeed(kind) {
-  return { kind, path: null, startedAt: 0, stale: null, freshAt: 0, foundAt: 0, readAt: 0, offset: 0, items: [], tools: new Map(), work: new Map(), agents: new Map(), agentsAt: 0, effortAt: 0, screenAt: 0, reading: false, loaded: false, cut: false, compacting: false, swarm: null, swarmAt: 0, swarmKey: "", swarmLook: null, swarmSeen: null, swarmFx: [] };
+  return { kind, path: null, startedAt: 0, stale: null, freshAt: 0, foundAt: 0, readAt: 0, offset: 0, items: [], tools: new Map(), work: new Map(), agents: new Map(), agentsAt: 0, effortAt: 0, screenAt: 0, reading: false, readStart: 0, loaded: false, cut: false, compacting: false, swarm: null, swarmAt: 0, swarmKey: "", swarmLook: null, swarmSeen: null, swarmFx: [] };
 }
 
 // Every chat agent in the window: each pane's, and a sub-agent shown in one.
@@ -289,6 +293,12 @@ function tick(v, cx) {
     else if (front && a.address === shown && KINDS[a.kind].compacting) {
       const c = v.compacting.get(a.address);
       if (!c?.reading && now - (c?.readAt ?? 0) >= COMPACT_READ) readCompacting(v, a.address, a.kind, cx);
+    }
+    // A read that never came back held the chat where it was: a new feed, read from the start
+    // (what the lost read still does goes to the old one).
+    if (feed.reading && now - feed.readStart > STUCK) {
+      feed = newFeed(a.kind);
+      v.feeds.set(a.address, feed);
     }
     // Out of sight (minimized, hidden, covered or on another Space), only a first load: the
     // rest waits until you come back.
@@ -476,7 +486,7 @@ function press(v, address, keys, cx) {
 // Finds the agent's session file now and then, and reads what's new in it. Redraws only
 // when the agent it read is the one shown.
 function refresh(v, feed, address, cx) {
-  feed.reading = true;
+  Object.assign(feed, { reading: true, readStart: Date.now() });
   cx.spawn(async (cx) => {
     let changed = !feed.loaded;
     try {
