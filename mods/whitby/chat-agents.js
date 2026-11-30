@@ -436,8 +436,10 @@ function agyDoing(type, status, step) {
 // plan.json: the goal and its groups of work, where the leader wrote one; board.jsonl: every
 // post. What each member is doing comes from the end of its own conversation: at work, or
 // waiting (its turn over or ended in an error, or parked on the board till someone names
-// it), as the board judges it. The swarm is done when the leader's last post says "[done]",
-// as the board's.
+// it), as the board judges it. Antigravity records each run as it ends, with the run's last
+// step (executor_metadata, field 3): a member whose run ended at its last step waits,
+// whatever that step was (a call refused, say, stops the run on that call's result). The
+// swarm is done when the leader's last post says "[done]", as the board's.
 const SWARM_LOOK = 10_000;
 async function agySwarm(feed) {
   const id = feed.path?.match(/([0-9a-f-]{36})\.db$/)?.[1];
@@ -491,13 +493,15 @@ async function agySwarm(feed) {
     if (!member.stopped && ID.test(member.conv)) {
       // Its last step but notices: those are messages to it (a board post, a timer's tick),
       // which pile up unread while it waits or after its turn ended in an error.
-      const rows = await agySteps(`${dir}${member.conv}.db`, "idx, step_type, status, hex(step_payload)", `where idx = (select max(idx) from steps where step_type != ${AGY.notice})`);
+      const rows = await agySteps(`${dir}${member.conv}.db`, "idx, step_type, status, hex(step_payload), (select hex(substr(data, 1, 24)) from executor_metadata order by idx desc limit 1)", `where idx = (select max(idx) from steps where step_type != ${AGY.notice})`);
       const row = rows?.[rows.length - 1];
       if (row) {
         const [type, status, step] = [Number(row[1]), Number(row[2]), protobuf(unhex(row[3] ?? ""))];
         const parked = type === AGY.result && agyCall(pbMsg(pbMsg(step, 5), 4)).name === "swarm_wait";
         const over = type === AGY.error || (type === AGY.reply && status === AGY.done && !pbMsg(step, 20)?.get(7)?.length);
-        member.working = !parked && !over;
+        const ran = pbField(protobuf(unhex(row[4] ?? "")), 3);
+        const runOver = typeof ran === "number" && ran >= Number(row[0]);
+        member.working = !parked && !over && !runOver;
         member.doing = member.working ? agyDoing(type, status, step) : "";
       } else if (!rows) {
         // Not read this time (see agySteps): as it was.
