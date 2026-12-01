@@ -1013,6 +1013,10 @@ export const KINDS = {
     is: (p) => p?.program?.key === "antigravity" || p?.app === "antigravity",
     // Stopped, it keeps nothing of your message in its input.
     dropsOnStop: true,
+    // The block herdr-core reports for it that can be none: "Approve plan", when its turn
+    // ended on a file it wrote for you to review, its message box open and nothing asked.
+    // At its prompt then (see OPEN).
+    openWhenBlocked: /^Approve plan$/,
     // A panel it opens under its input (/mcp, /model, /usage) takes the keys typed while it's
     // open: a message goes nowhere (or into the panel's search), and its Enter picks the
     // panel's row. Each panel names its keys in a line of its own, Esc and what it does there

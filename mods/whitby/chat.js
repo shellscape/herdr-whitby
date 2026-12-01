@@ -13,7 +13,7 @@
 import { div, svg, image, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView } from "gpui-base";
 import { hc, exec, home, layout, run, notify, window, terminals, panes, pickFolder, shared, setShared, nextCommand } from "herdr";
-import { palette, alpha, icon, stateOf, reportOf, children, subStatus, childTitle, paneTitle, ASKING, MODEL, EFFORT, STATE, TERMINAL } from "./kit.js";
+import { palette, alpha, icon, stateOf, reportOf, children, subStatus, childTitle, paneTitle, ASKING, OPEN, seenStatus, MODEL, EFFORT, STATE, TERMINAL } from "./kit.js";
 import { current, shownIn } from "./header.js";
 import { KINDS, kindOf, unlisted, fromAgent } from "./chat-agents.js";
 import { readDialog, answerKeys, screenTail, readPalette, readQueue, isCompacting, readInput, readPanel, LINKS } from "./chat-screen.js";
@@ -346,6 +346,7 @@ function tick(v, cx) {
   // A message the agent holds shows as queued once its time comes (see outgoing).
   if (front && shown && (v.pending.get(shown) ?? []).some((m) => m.held && !m.heldShown && now - m.at >= HELD_AFTER)) cx.notify();
   shareAsking(v);
+  shareOpen(v);
   shareModels(v);
 }
 
@@ -378,6 +379,23 @@ function shareAsking(v) {
   if (key(asking) !== key(now)) setShared(ASKING, asking);
 }
 
+// Whether a screen shows the agent at its prompt: its message box open, nothing asked.
+const promptOpen = (text) => !readDialog(text) && readInput(text) !== null;
+
+// The agents herdr-core calls blocked, on a block that can be none (an Antigravity plan to
+// approve), whose screen shows them at their prompt (see OPEN), shared so every part shows
+// them idle.
+function shareOpen(v) {
+  const open = {};
+  const ts = terminals();
+  for (const a of chatAgents()) {
+    const msg = ts.find((k) => k.address === a.address)?.report?.msg ?? "";
+    if (a.p.status === "blocked" && KINDS[a.kind].openWhenBlocked?.test(msg) && v.screens.get(a.address)?.open) open[a.address] = true;
+  }
+  const key = (m) => Object.keys(m).sort().join(",");
+  if (key(open) !== key(shared(OPEN) ?? {})) setShared(OPEN, open);
+}
+
 // Reads the screen of an agent that's starting or asking something, for its question.
 function readScreen(v, address, cx) {
   const before = v.screens.get(address);
@@ -385,7 +403,7 @@ function readScreen(v, address, cx) {
   cx.spawn(async (cx) => {
     const r = await hc(["read", address, "--lines", "40"]).catch(() => ({ code: 1, stdout: "" }));
     const text = r.code === 0 ? r.stdout : "";
-    const next = { dialog: readDialog(text), tail: screenTail(text), readAt: Date.now(), reading: false };
+    const next = { dialog: readDialog(text), tail: screenTail(text), open: promptOpen(text), readAt: Date.now(), reading: false };
     v.screens.set(address, next);
     // A different prompt can be answered again. The answered one going (or the screen
     // blanking as the agent moves on) keeps its card until the agent reports back.
@@ -449,7 +467,7 @@ function answer(v, address, dialog, to, cx) {
     const text = r.code === 0 ? r.stdout : "";
     const now = readDialog(text);
     if (!now || promptKey(now) !== promptKey(dialog)) {
-      v.screens.set(address, { dialog: now, tail: screenTail(text), readAt: Date.now(), reading: false });
+      v.screens.set(address, { dialog: now, tail: screenTail(text), open: promptOpen(text), readAt: Date.now(), reading: false });
       v.changed.add(address);
     } else {
       const keys = to === "esc" ? ["esc"] : answerKeys(now, to);
@@ -679,7 +697,9 @@ function typeIntoComposer(v, address, e, cx) {
   setText(st, st.value() + e.key_char);
 }
 
-const liveState = (address) => terminals().find((k) => k.address === address)?.status;
+// Its status as herdr-core reports it, and as Whitby takes it (see seenStatus).
+const rawState = (address) => terminals().find((k) => k.address === address)?.status;
+const liveState = (address) => seenStatus(rawState(address), address);
 
 // Whether the composer answers the agent's question rather than messaging it: you picked a
 // free-text option, or the agent is blocked on a question that isn't a menu.
@@ -751,6 +771,13 @@ function flush(v, address, cx) {
         if (!(await closePanel(v, address, cx))) return { code: 1, stderr: `${KINDS[v.feeds.get(address).kind].name} has a panel open that didn't close: close it, then send again`, stdout: "" };
         await clearCommand(v, address);
         await takeDraft(v, address, m.text);
+        // One herdr-core calls blocked while it's at its prompt (see OPEN) is typed into
+        // regardless, once its screen still shows it there.
+        if (rawState(address) === "blocked") {
+          const sc = await hc(["read", address]).catch(() => null);
+          if (sc?.code !== 0 || !promptOpen(sc.stdout)) return { code: 1, stderr: `${KINDS[v.feeds.get(address).kind].name} is asking something`, stdout: "" };
+          return hc(["send", "--force", address, m.text]);
+        }
         return hc(["send", ...(state === "idle" || state === "working" ? ["--if", state] : []), address, m.text]);
       }).catch((err) => ({ code: 1, stderr: String(err), stdout: "" }));
       if (r.code !== 0 && ++m.tries < 3) break;
@@ -2261,9 +2288,15 @@ function composerArea(v, t, target, answering) {
       .child(div().flex_none().child(slashShown(v, address) ? "↑↓ pick  ·  ⇥ complete  ·  ⏎ run" : "⏎ send  ·  ⇧⏎ new line")));
 }
 
+// The shown agent with its status as Whitby takes it (see seenStatus).
+function seenTarget(target) {
+  const status = target && seenStatus(target.p.status, target.address);
+  return !target || status === target.p.status ? target : { ...target, p: { ...target.p, status }, ready: READY.has(status) };
+}
+
 export function chat(v) {
   const t = palette();
-  const target = chatTarget();
+  const target = seenTarget(chatTarget());
   const frame = v_flex().id("whitby-chat").size_full().min_h(0).bg(t.background);
   if (!target) return frame;
   const { address, p } = target;

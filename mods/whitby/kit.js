@@ -152,18 +152,28 @@ export function helperCount(address, all = terminals()) {
 // (permission, question or auth), when the program says.
 export function reportOf(address, ts = terminals()) {
   const k = address ? ts.find((x) => x.address === address) : null;
-  return { word: k?.status ?? null, kind: k?.report?.kind ?? null };
+  return { word: k?.status ?? null, kind: k?.report?.kind ?? null, address };
 }
 
 // One word for every status dot: working, running (a live terminal no agent status
 // speaks for), done (finished while you were away), idle, error, blocked or needs
-// (a block, split by what it waits on), stopped (finished).
+// (a block, split by what it waits on), stopped (finished). A block Whitby Chat found
+// nothing behind is idle (see OPEN).
 export function stateOf(status, live = true, report = null) {
   if (!live) return "stopped";
   if (status === "error" || (status === "blocked" && report?.word === "error")) return "error";
-  if (status === "blocked") return blockedState(report?.kind);
+  if (status === "blocked") return openOf(report?.address) ? "idle" : blockedState(report?.kind);
   return status ?? "running";
 }
+
+// Agents herdr-core calls blocked that aren't: Antigravity, its turn over on a file it
+// wrote for you to review, can be taken for waiting on a plan to approve while its message
+// box is open and it asks nothing. Whitby Chat reads that off its screen and shares it here
+// (address → true), so every part shows it idle.
+export const OPEN = "whitby.open";
+export const openOf = (address) => Boolean(address && (shared(OPEN) ?? {})[address]);
+// A status as Whitby takes it: such a block is idle.
+export const seenStatus = (status, address) => (status === "blocked" && openOf(address) ? "idle" : status);
 
 // Which blocks show as "Blocked" (pulsing red) and which as "Needs you" (pulsing purple):
 // waiting on an approval is blocked; a question, a sign-in or an unexplained block needs you.
