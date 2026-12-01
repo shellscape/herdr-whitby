@@ -154,6 +154,8 @@ export function initChat(v, cx) {
   v.feeds = new Map();
   v.inputs = new Map();
   v.typed = new Map();
+  // The message from you that ↑ or ↓ put in the reply box, by agent (see recall).
+  v.recall = new Map();
   // Messages waiting for their agent to be ready, and ones sent that its session doesn't
   // have yet, by address.
   v.queue = new Map();
@@ -215,6 +217,13 @@ export function initChat(v, cx) {
     cx.bind_keys(["up", "down", "tab"].map((key) => ({ keystroke: key, action: `whitby_slash_${key}`, context: "WhitbySlash > Input" })));
   } catch (err) {
     console.log(`whitby chat: slash keys: ${err}`);
+  }
+  // While the reply box is empty, or holds a message ↑ put back unchanged, ↑ and ↓ go
+  // through the messages you sent (see recall).
+  try {
+    cx.bind_keys(["up", "down"].map((key) => ({ keystroke: key, action: `whitby_recall_${key}`, context: "WhitbyRecall > Input" })));
+  } catch (err) {
+    console.log(`whitby chat: recall keys: ${err}`);
   }
   // ⌘↑ and ⌘↓: the top and the bottom of the conversation, except in the reply box, where
   // they keep their own meaning (the start and end of your text). ⌃C: Stop, while the agent
@@ -594,6 +603,11 @@ function composer(v, address) {
   st.on("change", (_e, cx) => {
     const before = v.typed.get(address) ?? "";
     v.typed.set(address, st.value());
+    // An edit to a message ↑ put back: the arrows move in your text again.
+    if (v.recall.has(address) && v.recall.get(address).text !== st.value()) {
+      v.recall.delete(address);
+      cx.notify();
+    }
     syncSlash(v, address, cx);
     if (Boolean(before.trim()) !== Boolean(st.value().trim()) || Boolean(commandPart(before)) !== Boolean(commandPart(st.value()))) cx.notify();
   });
@@ -613,6 +627,44 @@ function composer(v, address) {
 function setText(st, text) {
   st.set_value(text);
   st.set_selected_range({ start: text.length, end: text.length });
+}
+
+// The messages you sent the agent, oldest first: its conversation's messages from you,
+// then the ones it hasn't taken in yet (sent, or queued). Not commands, which the chat
+// shows as notes, nor messages from other agents.
+function sentMessages(v, address) {
+  const texts = [
+    ...(v.feeds.get(address)?.items ?? []).filter((it) => it.kind === "user").map((it) => it.text),
+    ...(v.pending.get(address) ?? []).map((m) => m.text),
+    ...(v.queue.get(address) ?? []).map((m) => m.text),
+  ].map((s) => s.trim()).filter((s) => s && !COMMAND.test(s) && !s.startsWith("<hc from="));
+  return texts.filter((s, i) => s !== texts[i - 1]);
+}
+
+// Whether ↑ and ↓ go through the messages you sent: while the reply box is empty, or holds
+// one they put back, unchanged; not while the slash menu shows.
+function recalling(v, address) {
+  const typed = v.typed.get(address) ?? "";
+  return !slashShown(v, address) && (!typed.trim() || v.recall.get(address)?.text === typed);
+}
+
+// ↑: the message before the one in the reply box (from an empty box, the last you sent);
+// ↓: the one after, and past the last, an empty box. The cursor goes after the text.
+function recall(v, address, key, cx) {
+  const st = v.inputs.get(address);
+  if (!st || !recalling(v, address)) return;
+  const sent = sentMessages(v, address);
+  const shown = v.recall.get(address)?.text === v.typed.get(address) ? v.recall.get(address) : null;
+  const at = shown?.at ?? sent.length;
+  const to = key === "up" ? Math.max(0, at - 1) : at + 1;
+  if (!sent.length || to === at || (key === "down" && !shown)) return;
+  const text = sent[to] ?? "";
+  if (text) v.recall.set(address, { at: to, text });
+  else v.recall.delete(address);
+  setText(st, text);
+  v.typed.set(address, text);
+  syncSlash(v, address, cx);
+  cx.notify();
 }
 
 // A key typed in the chat while something else in it has the keyboard (a reply you clicked
@@ -2194,6 +2246,9 @@ function composerArea(v, t, target, answering) {
       // textarea while it's empty.
       .child(div().relative().flex_1().min_w(0)
         .when(slashShown(v, address), (el) => el.key_context("WhitbySlash"))
+        .when(recalling(v, address), (el) => el.key_context("WhitbyRecall"))
+        .on_action("whitby_recall_up", (_e, cx) => recall(v, address, "up", cx))
+        .on_action("whitby_recall_down", (_e, cx) => recall(v, address, "down", cx))
         .on_action("whitby_slash_up", (_e, cx) => moveSlash(v, address, "up", cx))
         .on_action("whitby_slash_down", (_e, cx) => moveSlash(v, address, "down", cx))
         .on_action("whitby_slash_tab", (_e, cx) => takeSlash(v, address, v.slash.get(address)?.rows.find((r) => r.picked)?.name, cx))
