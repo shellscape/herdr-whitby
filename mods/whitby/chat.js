@@ -756,8 +756,8 @@ const COMMAND = /^\/[A-Za-z][\w:-]*(\s|$)/;
 // Types the queued messages into the agent's terminal, oldest first, as if you had, while
 // it's ready (READY): never into one of its dialogs. `hc send --if` (idle or working only)
 // refuses if its state changed on the way; the message then waits for the next try, three
-// at most. One that went in while the agent was at work (as hc says) is one it may hold
-// until it's ready for it (see outgoing).
+// at most, and after the third it's back in the reply box. One that went in while the
+// agent was at work (as hc says) is one it may hold until it's ready for it (see outgoing).
 function flush(v, address, cx) {
   const q = v.queue.get(address);
   if (!q?.length || v.flushing.has(address) || !READY.has(liveState(address))) return;
@@ -767,7 +767,7 @@ function flush(v, address, cx) {
       const state = liveState(address);
       if (!READY.has(state)) break;
       const m = q[0];
-      const r = await lane(v, address, async () => {
+      let r = await lane(v, address, async () => {
         if (!(await closePanel(v, address, cx))) return { code: 1, stderr: `${KINDS[v.feeds.get(address).kind].name} has a panel open that didn't close: close it, then send again`, stdout: "" };
         await clearCommand(v, address);
         await takeDraft(v, address, m.text);
@@ -780,6 +780,17 @@ function flush(v, address, cx) {
         }
         return hc(["send", ...(state === "idle" || state === "working" ? ["--if", state] : []), address, m.text]);
       }).catch((err) => ({ code: 1, stderr: String(err), stdout: "" }));
+      // hc says whether the agent started work within a few seconds of the message. One sent
+      // while it wasn't at work, that it didn't start on and isn't at work on now, never
+      // reached it: Antigravity with its shortcuts (?) open over its input takes the paste
+      // and the Enter and does nothing. It's tried again, as one hc couldn't send is: a
+      // panel is closed first (see closePanel). Only where the chat clears the agent's input
+      // before a message (see takeDraft), so any of it left there doesn't go in twice.
+      if (r.code === 0 && state !== "working" && !COMMAND.test(m.text) && KINDS[v.feeds.get(address)?.kind]?.emptyHint && rawState(address) !== "working") {
+        let started = null;
+        try { started = JSON.parse(r.stdout).started ?? null; } catch {}
+        if (started === false) r = { code: 1, stderr: `${KINDS[v.feeds.get(address).kind].name} didn't take the message`, stdout: "" };
+      }
       if (r.code !== 0 && ++m.tries < 3) break;
       q.shift();
       if (r.code !== 0) {
