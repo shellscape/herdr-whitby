@@ -185,6 +185,7 @@ export function initChat(v, cx) {
   v.swarmOpen = new Set();
   v.swarmFilter = new Map();
   v.swarmPosts = new Set();
+  v.swarmMore = new Map();
   // The queue each agent shows on its screen (Grok's, see readQueue), the queue lists you
   // folded (each starts open), and the row being sent now, by agent (see queueList); the
   // scrolling of each one's list under way, and the wheel's travel short of a row (see
@@ -1667,6 +1668,7 @@ function workList(v, t, address, feed) {
 const BEES = "mods/whitby/bees";
 const SWARM_READ = 2000;
 const SWARM_MAX = 19;
+const BOARD_PAGE = 40;
 const FLY = 800, SAY = 2600, FADE = 400, FX_GAP = 350;
 const HUES = [12, 150, 262, 330, 196, 228, 96, 28, 290, 175, 350, 60];
 // Each member's colour by Antigravity's own rule, so it's the same here as on its board.
@@ -1947,7 +1949,10 @@ function swarmBoard(v, t, address, s, height) {
       .child(div().flex_1().min_w(0).truncate().child(`· ${filter}${s.tasks[filter] ? `: ${s.tasks[filter]}` : ""}`))
       .child(div().id(`swarm-all-${address}`).flex_none().text_color(t.link).cursor_pointer().hover((st) => st.underline())
         .on_click((_e, cx) => { v.swarmFilter.delete(address); cx.notify(); }).child("Show all")));
-  const rows = shown.map((p) => {
+  // The newest BOARD_PAGE, and as many more as asked for: a board of hundreds drawn whole
+  // takes longer than Herdr lets a view draw.
+  const limit = v.swarmMore.get(address) ?? BOARD_PAGE;
+  const rows = shown.slice(0, limit).map((p) => {
     const key = `${address}-${p.seq}`, whole = v.swarmPosts.has(key);
     const to = p.to === "all" ? [div().text_size(10.5).font_family(MONO).px(5).rounded(4).bg(t.codeBg).text_color(t.muted).child("everyone")]
       : p.to.map((n) => div().text_size(10.5).font_family(MONO).px(5).rounded(4).bg(alpha(hsl(hueOf(n), 70, 55), 0.14)).text_color(nameColor(t, n)).child(n));
@@ -1967,6 +1972,11 @@ function swarmBoard(v, t, address, s, height) {
           ? div().text_size(12.5).line_height("18px").text_color(t.foreground).child(TextView.markdown(`swarm-md-${key}`, p.text).selectable(true).on_link_click(openLink))
           : div().max_h(36).overflow_hidden().text_size(12.5).line_height("18px").text_color(t.foreground).child(text.length > 220 ? `${text.slice(0, 218)}…` : text)));
   });
+  if (shown.length > limit) {
+    rows.push(div().id(`swarm-more-${address}`).px(14).py(8).text_size(12).text_color(t.link).cursor_pointer().hover((st) => st.underline())
+      .on_click((_e, cx) => { v.swarmMore.set(address, limit + BOARD_PAGE); cx.notify(); })
+      .child(`Show ${Math.min(BOARD_PAGE, shown.length - limit)} earlier posts (${shown.length - limit} more)`));
+  }
   return v_flex().id(`swarm-board-${address}`).flex_1().min_w(0).h(height).border_l(1).border_color(t.border)
     .child(head)
     .child(v_flex().id(`swarm-posts-${address}`).flex_1().min_h(0).overflow_y_scroll().pb(6)
