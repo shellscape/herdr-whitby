@@ -1663,8 +1663,7 @@ function workList(v, t, address, feed) {
 // a stopped member's cell is capped with honey, and the swarm's leader's too once the swarm
 // is done. Each new post sends a bee from its writer's cell to each member it names (a dot
 // along the folded line) and its first words show at the cell it reached; a post to the
-// whole board ripples out from its writer's. A member stopped flies home to the leader, and
-// its cell then goes (see agySwarm).
+// whole board ripples out from its writer's. A member stopped flies home to the leader.
 const BEES = "mods/whitby/bees";
 const SWARM_READ = 2000;
 const SWARM_MAX = 19;
@@ -1769,7 +1768,7 @@ function swarmPanel(v, t, address, feed) {
   const index = new Map(members.map((m, i) => [m.name, i]));
   const fx = (feed.swarmFx ?? []).map((f) => ({ f, phase: swarmPhase(f, now) })).filter((x) => x.phase !== "gone");
   for (const x of fx) x.f.drawn = x.phase;
-  const groupsDone = s.groups.filter((g) => s.done || g.done).length;
+  const groupsDone = s.groups.filter((g) => s.done || g.members.every((n) => s.members.find((m) => m.name === n)?.stopped)).length;
   const first = s.posts[0]?.at, lastAt = s.posts[s.posts.length - 1]?.at;
   const ran = first ? elapsed((s.done ? lastAt : now) - first) : "";
   const fold = div().id(`swarm-fold-${address}`).flex_none().w(20).h(20).flex().items_center().justify_center()
@@ -1780,11 +1779,11 @@ function swarmPanel(v, t, address, feed) {
     })
     .child(icon(open ? "sidebar-chevron-down" : "sidebar-chevron-right", 9));
   const pips = h_flex().flex_none().gap(2).children(s.groups.map((g, i) => svg(`${BEES}/cell.svg`).w(11).h(10).flex_none()
-    .text_color(s.done || g.done ? hy.fill : t.border)
+    .text_color(s.done || g.members.every((n) => s.members.find((m) => m.name === n)?.stopped) ? hy.fill : t.border)
     .id(`swarm-pip-${address}-${i}`).tooltip(g.title)));
   const progress = h_flex().flex_none().gap(7).items_center().text_size(12).text_color(t.muted)
     .when(s.groups.length > 0, (el) => el.child(pips))
-    .child(s.done ? "Swarm done" : s.groups.length ? `${groupsDone} of ${s.groups.length} done` : `${members.length} member${members.length === 1 ? "" : "s"}`);
+    .child(s.done ? "Swarm done" : s.groups.length ? `${groupsDone} of ${s.groups.length} done` : `${members.length} members`);
   const titles = v_flex().flex_1().min_w(60).gap(2)
     .child(div().truncate().text_size(13).font_weight(600).text_color(t.foreground).child(s.title))
     .when(open && Boolean(s.goal), (el) => el.child(div().truncate().text_size(11.5).text_color(t.muted).child(s.goal)));

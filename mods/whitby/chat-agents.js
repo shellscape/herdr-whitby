@@ -441,9 +441,6 @@ function agyDoing(type, status, step) {
 // whatever that step was (a call refused, say, stops the run on that call's result). The
 // swarm is done when the leader's last post says "[done]", as the board's.
 const SWARM_LOOK = 10_000;
-// How long a member stopped stays: its bee's flight home and its words there (chat.js's FLY
-// and SAY), and a read (SWARM_READ).
-const GONE_AFTER = 5_500;
 async function agySwarm(feed) {
   const id = feed.path?.match(/([0-9a-f-]{36})\.db$/)?.[1];
   if (!id) return null;
@@ -517,22 +514,13 @@ async function agySwarm(feed) {
   // The leader first, then each group's members together, as the plan lists them.
   const groups = (Array.isArray(plan?.threads) ? plan.threads : []).map((g) => ({ title: String(g.title ?? ""), members: (Array.isArray(g.tasks) ? g.tasks : []).filter((n) => roster.members[n]) })).filter((g) => g.members.length);
   const order = [leader, ...groups.flatMap((g) => g.members), ...names];
-  // A stopped member is gone, as from Antigravity's own list of the team: once its bee has
-  // flown home (see swarmFx in chat.js), from the panel too. A group is done once all its
-  // members are stopped, and the groups show while one isn't.
-  const now = Date.now();
-  const before = new Map((feed.swarm?.members ?? []).map((m) => [m.name, m]));
-  for (const m of members) {
-    const was = before.get(m.name);
-    m.stoppedAt = !m.stopped || !was ? 0 : was.stopped ? was.stoppedAt : now;
-  }
-  const shown = members.filter((m) => !m.stopped || now - m.stoppedAt < GONE_AFTER);
+  const planned = new Set(order.slice(0, order.length - names.length));
+  const shown = members.filter((m) => !m.stopped || planned.has(m.name) || !groups.length);
   shown.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
-  for (const g of groups) g.done = g.members.every((n) => roster.members[n].killed);
   return {
     dir: look.dir, leader, posts,
     // Done as the board says (its leader's "[done]"), or with every member but its leader stopped.
-    done: done || (members.length > 1 && members.every((m) => m.name === leader || m.stopped)), members: shown, groups: groups.some((g) => !g.done) ? groups : [], head: all.length ? all[all.length - 1].seq : 0,
+    done: done || (shown.length > 1 && shown.every((m) => m.name === leader || m.stopped)), members: shown, groups, head: all.length ? all[all.length - 1].seq : 0,
     title: String(roster.title ?? plan?.goal?.title ?? "Swarm"),
     goal: String(plan?.goal?.line ?? ""),
     tasks: plan?.tasks && typeof plan.tasks === "object" ? plan.tasks : {},
