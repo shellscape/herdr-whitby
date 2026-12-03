@@ -1780,12 +1780,13 @@ function swarmPanel(v, t, address, feed) {
       cx.notify();
     })
     .child(icon(open ? "sidebar-chevron-down" : "sidebar-chevron-right", 9));
-  const pips = h_flex().flex_none().gap(2).children(s.groups.map((g, i) => svg(`${BEES}/cell.svg`).w(11).h(10).flex_none()
+  // Bees and pips that don't fit are cut off on the right, so the fold button stays in view.
+  const pips = h_flex().flex_shrink_1().min_w(0).overflow_hidden().gap(2).children(s.groups.map((g, i) => svg(`${BEES}/cell.svg`).w(11).h(10).flex_none()
     .text_color(s.done || g.members.every((n) => s.members.find((m) => m.name === n)?.stopped) ? hy.fill : t.border)
     .id(`swarm-pip-${address}-${i}`).tooltip(g.title)));
-  const progress = h_flex().flex_none().gap(7).items_center().text_size(12).text_color(t.muted)
+  const progress = h_flex().flex_shrink_1().min_w(0).gap(7).items_center().text_size(12).text_color(t.muted)
     .when(s.groups.length > 0, (el) => el.child(pips))
-    .child(s.done ? "Swarm done" : s.groups.length ? `${groupsDone} of ${s.groups.length} done` : `${members.length} members`);
+    .child(div().flex_none().child(s.done ? "Swarm done" : s.groups.length ? `${groupsDone} of ${s.groups.length} done` : `${members.length} members`));
   const titles = v_flex().flex_1().min_w(60).gap(2)
     .child(div().truncate().text_size(13).font_weight(600).text_color(t.foreground).child(s.title))
     .when(open && Boolean(s.goal), (el) => el.child(div().truncate().text_size(11.5).text_color(t.muted).child(s.goal)));
@@ -1807,7 +1808,7 @@ function swarmPanel(v, t, address, feed) {
 function swarmStrip(v, t, address, s, members, fx) {
   const SC = 1.5, step = 20 * SC + 4;
   const x = (name) => members.findIndex((m) => m.name === name) * step + (20 * SC) / 2;
-  const row = h_flex().id(`swarm-strip-${address}`).relative().flex_none().h(34).gap(4).items_center();
+  const row = h_flex().id(`swarm-strip-${address}`).relative().flex_shrink_1().min_w(0).overflow_hidden().h(34).gap(4).items_center();
   for (const m of members) {
     const state = memberState(s, m);
     // The bee in the middle of the line, as drawn (its box is 2 taller below than above).
