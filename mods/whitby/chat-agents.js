@@ -440,7 +440,7 @@ function agyDoing(type, status, step) {
 // step (executor_metadata, field 3): a member whose run ended at its last step waits,
 // whatever that step was (a call refused, say, stops the run on that call's result). The
 // swarm is done when the leader's last post says "[done]", as the board's.
-const SWARM_LOOK = 10_000;
+const SWARM_LOOK = 10_000, BOARD_TAIL = 4 * 1024 * 1024;
 async function agySwarm(feed) {
   const id = feed.path?.match(/([0-9a-f-]{36})\.db$/)?.[1];
   if (!id) return null;
@@ -464,7 +464,10 @@ async function agySwarm(feed) {
   const plan = await json("plan.json");
   const names = Object.keys(roster.members);
   const lower = new Map(names.map((n) => [n.toLowerCase(), n]));
-  const all = ((await readTextFile(`${look.dir}/board.jsonl`).catch(() => null)) ?? "").split("\n").filter(Boolean).map((line) => {
+  // Its last BOARD_TAIL bytes: Herdr reads a file of 1 MiB at most, and a busy board is longer
+  // (a post cut in two at the start doesn't parse, and is left out).
+  const board = (await exec("tail", ["-c", String(BOARD_TAIL), `${look.dir}/board.jsonl`]).catch(() => null))?.stdout ?? "";
+  const all = board.split("\n").filter(Boolean).map((line) => {
     try {
       const p = JSON.parse(line);
       const text = String(p.text ?? "");
