@@ -156,8 +156,9 @@ export function initChat(v, cx) {
   v.typed = new Map();
   // The message from you that ↑ or ↓ put in the reply box, by agent (see recall).
   v.recall = new Map();
-  // The reply boxes the microphone started dictation in, till their text changes or they lose
-  // focus: no placeholder there, under the words the Mac is still working out (see micButton).
+  // The reply boxes the microphone started dictation in, till it's stopped with the microphone
+  // or by saying SAY_SEND, or the box loses focus: no placeholder there, under the words the
+  // Mac is still working out, and SAY_SEND at the end sends (see micButton).
   v.dictating = new Set();
   // Messages waiting for their agent to be ready, and ones sent that its session doesn't
   // have yet, by address.
@@ -625,7 +626,20 @@ function composer(v, address) {
   st.on("change", (_e, cx) => {
     const before = v.typed.get(address) ?? "";
     v.typed.set(address, st.value());
-    if (v.dictating.delete(address)) cx.notify();
+    // SAY_SEND at the end of dictation from the microphone: the dictation stopped (it would
+    // go on into the emptied box), and what's before it sent, if it's still at the end.
+    if (v.dictating.has(address) && SAY_SEND.test(st.value())) {
+      v.dictating.delete(address);
+      cx.spawn(async (cx) => {
+        await dictation("Stop Dictation");
+        const text = st.value();
+        if (SAY_SEND.test(text)) {
+          if (text.replace(SAY_SEND, "").trim()) send(v, address, text.replace(SAY_SEND, ""), cx);
+          else { st.set_value(""); v.typed.set(address, ""); }
+        }
+        cx.notify();
+      });
+    }
     // An edit to a message ↑ put back: the arrows move in your text again.
     if (v.recall.has(address) && v.recall.get(address).text !== st.value()) {
       v.recall.delete(address);
@@ -2235,24 +2249,36 @@ function sendButton(v, t, address, ready) {
     .child(icon("arrow-up", 16, ready ? t.solid_foreground : t.fade(0.8)));
 }
 
-// The Mac's dictation into the reply box: it's focused, then Herdr's Edit > Start Dictation
-// chosen, as you would (System Events, so Herdr needs Accessibility in Privacy & Security).
-// The item is found by "Dictation": it's "Start Dictation…" till dictation is turned on, and
-// a click while dictating takes "Stop Dictation", where the Mac has one.
+// Said at the end of dictation from the microphone, it sends what's before it, as Enter would
+// (any case, with the stops and commas the Mac puts in).
+const SAY_SEND = /(?:^|[\s,]+)make it so[\s.,;:!?]*$/i;
+
+// Chooses Herdr's Edit menu item for dictation whose name has `which`, as you would (System
+// Events, so Herdr needs Accessibility in Privacy & Security): "Dictation" for whichever it
+// shows ("Start Dictation…" till dictation is turned on, "Start Dictation" after, and "Stop
+// Dictation" while it's on, where the Mac has one). Its stdout is the name of the one chosen.
+function dictation(which) {
+  return exec("osascript", ["-e", 'tell application "System Events" to tell process "Herdr"',
+    "-e", `set m to first menu item of menu "Edit" of menu bar item "Edit" of menu bar 1 whose name contains "${which}"`,
+    "-e", "set n to name of m", "-e", "click m", "-e", "return n", "-e", "end tell"])
+    .catch((err) => ({ code: 1, stderr: String(err), stdout: "" }));
+}
+
+// The Mac's dictation into the reply box: it's focused, then the dictation menu item chosen,
+// which stops it where it's on.
 function micButton(v, t, address) {
   return div().id(`mic-${address}`).size(30).flex_none().flex().items_center().justify_center().rounded(RADIUS)
-    .cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Dictate")
+    .cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Dictate (say \"make it so\" to send)")
     .on_click((_e, cx) => {
       v.inputs.get(address)?.focus();
       v.dictating.add(address);
       cx.notify();
       cx.spawn(async (cx) => {
-        const r = await exec("osascript", ["-e", 'tell application "System Events" to tell process "Herdr" to click (first menu item of menu "Edit" of menu bar item "Edit" of menu bar 1 whose name contains "Dictation")'])
-          .catch((err) => ({ code: 1, stderr: String(err), stdout: "" }));
-        if (r.code === 0) return;
+        const r = await dictation("Dictation");
+        if (r.code === 0 && !/^stop/i.test(r.stdout.trim())) return;
         v.dictating.delete(address);
         cx.notify();
-        notify({ title: "Couldn't start dictation", body: (r.stderr || r.stdout).trim().split("\n").pop() || `osascript exited ${r.code}`, level: "error" });
+        if (r.code !== 0) notify({ title: "Couldn't start dictation", body: (r.stderr || r.stdout).trim().split("\n").pop() || `osascript exited ${r.code}`, level: "error" });
       });
     })
     .child(icon("mic", 16));
