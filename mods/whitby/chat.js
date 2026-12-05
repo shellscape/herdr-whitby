@@ -283,6 +283,9 @@ function tick(v, cx) {
   // In front, or on screen while another app has the keyboard: the chat is there to be watched.
   const front = window()?.active !== false || window()?.visible === true;
   const now = Date.now();
+  // The Mac keeps the words it's still working out to itself, telling the reply box nothing
+  // till the box loses focus, though they're in it: SAY_SEND is looked for in it here.
+  for (const address of v.dictating) if (SAY_SEND.test(v.inputs.get(address)?.value() ?? "")) saidSend(v, address, cx);
   for (const a of chatAgents()) {
     if (!v.inputs.has(a.address)) composer(v, a.address);
     flush(v, a.address, cx);
@@ -626,20 +629,7 @@ function composer(v, address) {
   st.on("change", (_e, cx) => {
     const before = v.typed.get(address) ?? "";
     v.typed.set(address, st.value());
-    // SAY_SEND at the end of dictation from the microphone: the dictation stopped (it would
-    // go on into the emptied box), and what's before it sent, if it's still at the end.
-    if (v.dictating.has(address) && SAY_SEND.test(st.value())) {
-      v.dictating.delete(address);
-      cx.spawn(async (cx) => {
-        await dictation("Stop Dictation");
-        const text = st.value();
-        if (SAY_SEND.test(text)) {
-          if (text.replace(SAY_SEND, "").trim()) send(v, address, text.replace(SAY_SEND, ""), cx);
-          else { st.set_value(""); v.typed.set(address, ""); }
-        }
-        cx.notify();
-      });
-    }
+    if (v.dictating.has(address) && SAY_SEND.test(st.value())) saidSend(v, address, cx);
     // An edit to a message ↑ put back: the arrows move in your text again.
     if (v.recall.has(address) && v.recall.get(address).text !== st.value()) {
       v.recall.delete(address);
@@ -2252,6 +2242,26 @@ function sendButton(v, t, address, ready) {
 // Said at the end of dictation from the microphone, it sends what's before it, as Enter would
 // (any case, with the stops and commas the Mac puts in).
 const SAY_SEND = /(?:^|[\s,]+)make it so[\s.,;:!?]*$/i;
+
+// SAY_SEND at the end of dictation from the microphone: the box blurred, as clicking away
+// does, so the Mac hands over its words, and the dictation stopped (it would go on into the
+// emptied box); then what's before SAY_SEND sent, if it's still at the end, and the box
+// focused again.
+function saidSend(v, address, cx) {
+  const st = v.inputs.get(address);
+  v.dictating.delete(address);
+  st.blur();
+  cx.spawn(async (cx) => {
+    await dictation("Stop Dictation");
+    const text = st.value();
+    if (SAY_SEND.test(text)) {
+      if (text.replace(SAY_SEND, "").trim()) send(v, address, text.replace(SAY_SEND, ""), cx);
+      else { st.set_value(""); v.typed.set(address, ""); }
+    }
+    st.focus();
+    cx.notify();
+  });
+}
 
 // Chooses Herdr's Edit menu item for dictation whose name has `which`, as you would (System
 // Events, so Herdr needs Accessibility in Privacy & Security): "Dictation" for whichever it
