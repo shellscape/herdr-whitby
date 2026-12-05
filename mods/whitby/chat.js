@@ -2228,15 +2228,17 @@ function sendButton(v, t, address, ready) {
     .child(icon("arrow-up", 16, ready ? t.solid_foreground : t.fade(0.8)));
 }
 
-// The Mac's dictation into the reply box: it's focused, then Herdr's Edit > Start Dictation…
+// The Mac's dictation into the reply box: it's focused, then Herdr's Edit > Start Dictation
 // chosen, as you would (System Events, so Herdr needs Accessibility in Privacy & Security).
+// The item is found by "Dictation": it's "Start Dictation…" till dictation is turned on, and
+// a click while dictating takes "Stop Dictation", where the Mac has one.
 function micButton(v, t, address) {
   return div().id(`mic-${address}`).size(30).flex_none().flex().items_center().justify_center().rounded(RADIUS)
     .cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Dictate")
     .on_click((_e, cx) => {
       v.inputs.get(address)?.focus();
       cx.spawn(async () => {
-        const r = await exec("osascript", ["-e", 'tell application "System Events" to click menu item "Start Dictation…" of menu "Edit" of menu bar item "Edit" of menu bar 1 of process "Herdr"'])
+        const r = await exec("osascript", ["-e", 'tell application "System Events" to tell process "Herdr" to click (first menu item of menu "Edit" of menu bar item "Edit" of menu bar 1 whose name contains "Dictation")'])
           .catch((err) => ({ code: 1, stderr: String(err), stdout: "" }));
         if (r.code !== 0) notify({ title: "Couldn't start dictation", body: (r.stderr || r.stdout).trim().split("\n").pop() || `osascript exited ${r.code}`, level: "error" });
       });
