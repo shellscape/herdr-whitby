@@ -2228,6 +2228,22 @@ function sendButton(v, t, address, ready) {
     .child(icon("arrow-up", 16, ready ? t.solid_foreground : t.fade(0.8)));
 }
 
+// The Mac's dictation into the reply box: it's focused, then Herdr's Edit > Start Dictation…
+// chosen, as you would (System Events, so Herdr needs Accessibility in Privacy & Security).
+function micButton(v, t, address) {
+  return div().id(`mic-${address}`).size(30).flex_none().flex().items_center().justify_center().rounded(RADIUS)
+    .cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Dictate")
+    .on_click((_e, cx) => {
+      v.inputs.get(address)?.focus();
+      cx.spawn(async () => {
+        const r = await exec("osascript", ["-e", 'tell application "System Events" to click menu item "Start Dictation…" of menu "Edit" of menu bar item "Edit" of menu bar 1 of process "Herdr"'])
+          .catch((err) => ({ code: 1, stderr: String(err), stdout: "" }));
+        if (r.code !== 0) notify({ title: "Couldn't start dictation", body: (r.stderr || r.stdout).trim().split("\n").pop() || `osascript exited ${r.code}`, level: "error" });
+      });
+    })
+    .child(icon("mic", 16));
+}
+
 function stopButton(v, t, address, kind) {
   return div().id(`stop-${address}`).size(30).flex_none().flex().items_center().justify_center().rounded(RADIUS)
     .bg(t.foreground).cursor_pointer().hover((s) => s.opacity(0.85)).tooltip("Stop")
@@ -2305,6 +2321,7 @@ function composerArea(v, t, target, answering) {
         .when(!(v.typed.get(address) ?? ""), (el) => el.child(div().absolute().top(0).left(0).right(0).py(5).truncate()
           .text_size(13.5).text_color(t.placeholder).child(answeringByText(v, address) ? "Type your answer" : `Message ${KINDS[target.kind].name}`)))
         .child(st ? Textarea.new(st).w_full().py(5).bg(alpha(t.front, 0)).text_size(13.5).text_color(t.foreground) : div().h(30)))
+      .child(micButton(v, t, address))
       .child(answering && !ready ? stopButton(v, t, address, target.kind) : sendButton(v, t, address, ready)))
     .child(h_flex().w_full().max_w(COLUMN).mt(6).px(14).gap(12).items_center().justify_between().text_size(10.5).text_color(t.fade(0.85))
       .child(folderChip(v, t, target))
