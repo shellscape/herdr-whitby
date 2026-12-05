@@ -156,6 +156,9 @@ export function initChat(v, cx) {
   v.typed = new Map();
   // The message from you that ↑ or ↓ put in the reply box, by agent (see recall).
   v.recall = new Map();
+  // The reply boxes the microphone started dictation in, till their text changes or they lose
+  // focus: no placeholder there, under the words the Mac is still working out (see micButton).
+  v.dictating = new Set();
   // Messages waiting for their agent to be ready, and ones sent that its session doesn't
   // have yet, by address.
   v.queue = new Map();
@@ -622,6 +625,7 @@ function composer(v, address) {
   st.on("change", (_e, cx) => {
     const before = v.typed.get(address) ?? "";
     v.typed.set(address, st.value());
+    if (v.dictating.delete(address)) cx.notify();
     // An edit to a message ↑ put back: the arrows move in your text again.
     if (v.recall.has(address) && v.recall.get(address).text !== st.value()) {
       v.recall.delete(address);
@@ -636,7 +640,10 @@ function composer(v, address) {
     if (!runSlash(v, address, text, cx)) send(v, address, text, cx);
   });
   st.on("focus", () => v.typing.add(address));
-  st.on("blur", () => v.typing.delete(address));
+  st.on("blur", (_e, cx) => {
+    v.typing.delete(address);
+    if (v.dictating.delete(address)) cx.notify();
+  });
   v.inputs.set(address, st);
   return st;
 }
@@ -2237,10 +2244,15 @@ function micButton(v, t, address) {
     .cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Dictate")
     .on_click((_e, cx) => {
       v.inputs.get(address)?.focus();
-      cx.spawn(async () => {
+      v.dictating.add(address);
+      cx.notify();
+      cx.spawn(async (cx) => {
         const r = await exec("osascript", ["-e", 'tell application "System Events" to tell process "Herdr" to click (first menu item of menu "Edit" of menu bar item "Edit" of menu bar 1 whose name contains "Dictation")'])
           .catch((err) => ({ code: 1, stderr: String(err), stdout: "" }));
-        if (r.code !== 0) notify({ title: "Couldn't start dictation", body: (r.stderr || r.stdout).trim().split("\n").pop() || `osascript exited ${r.code}`, level: "error" });
+        if (r.code === 0) return;
+        v.dictating.delete(address);
+        cx.notify();
+        notify({ title: "Couldn't start dictation", body: (r.stderr || r.stdout).trim().split("\n").pop() || `osascript exited ${r.code}`, level: "error" });
       });
     })
     .child(icon("mic", 16));
@@ -2320,7 +2332,7 @@ function composerArea(v, t, target, answering) {
         .on_action("whitby_slash_up", (_e, cx) => moveSlash(v, address, "up", cx))
         .on_action("whitby_slash_down", (_e, cx) => moveSlash(v, address, "down", cx))
         .on_action("whitby_slash_tab", (_e, cx) => takeSlash(v, address, v.slash.get(address)?.rows.find((r) => r.picked)?.name, cx))
-        .when(!(v.typed.get(address) ?? ""), (el) => el.child(div().absolute().top(0).left(0).right(0).py(5).truncate()
+        .when(!(v.typed.get(address) ?? "") && !v.dictating.has(address), (el) => el.child(div().absolute().top(0).left(0).right(0).py(5).truncate()
           .text_size(13.5).text_color(t.placeholder).child(answeringByText(v, address) ? "Type your answer" : `Message ${KINDS[target.kind].name}`)))
         .child(st ? Textarea.new(st).w_full().py(5).bg(alpha(t.front, 0)).text_size(13.5).text_color(t.foreground) : div().h(30)))
       .child(micButton(v, t, address))
