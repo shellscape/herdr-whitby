@@ -2243,52 +2243,75 @@ function sendButton(v, t, address, ready) {
 // (any case, with the stops and commas the Mac puts in).
 const SAY_SEND = /(?:^|[\s,]+)make it so[\s.,;:!?]*$/i;
 
-// SAY_SEND at the end of dictation from the microphone: the box blurred, as clicking away
-// does, so the Mac hands over its words, and the dictation stopped (it would go on into the
-// emptied box); then what's before SAY_SEND sent, if it's still at the end, and the box
-// focused again.
+// SAY_SEND at the end of dictation from the microphone: the dictation stopped, with the box
+// still focused, so the Mac puts its words in for good (they'd go on into the emptied box,
+// and stopping it in a blurred box leaves it stuck on); then what's before SAY_SEND sent,
+// if it's still at the end.
 function saidSend(v, address, cx) {
   const st = v.inputs.get(address);
   v.dictating.delete(address);
-  st.blur();
   cx.spawn(async (cx) => {
-    await dictation("Stop Dictation");
+    const r = await dictation("stop");
     const text = st.value();
     if (SAY_SEND.test(text)) {
       if (text.replace(SAY_SEND, "").trim()) send(v, address, text.replace(SAY_SEND, ""), cx);
       else { st.set_value(""); v.typed.set(address, ""); }
     }
-    st.focus();
     cx.notify();
+    dictationTrouble(r, "Couldn't stop dictation");
   });
 }
 
-// Chooses Herdr's Edit menu item for dictation whose name has `which`, as you would (System
-// Events, so Herdr needs Accessibility in Privacy & Security): "Dictation" for whichever it
-// shows ("Start Dictation…" till dictation is turned on, "Start Dictation" after, and "Stop
-// Dictation" while it's on, where the Mac has one). Its stdout is the name of the one chosen.
-function dictation(which) {
-  return exec("osascript", ["-e", 'tell application "System Events" to tell process "Herdr"',
-    "-e", `set m to first menu item of menu "Edit" of menu bar item "Edit" of menu bar 1 whose name contains "${which}"`,
-    "-e", "set n to name of m", "-e", "click m", "-e", "return n", "-e", "end tell"])
+// Starts or stops the Mac's dictation with Herdr's Edit menu, as you would (System Events, so
+// Herdr needs Accessibility in Privacy & Security). The menu shows "Start Dictation…" till
+// dictation is turned on, "Start Dictation" after, and "Stop Dictation" while it's on. Where
+// it's on, it's stopped first, and the menu watched till it says so (2s at most); a start
+// then chooses Start. Its stdout is "started", "stopped", or "stuck" where the menu still
+// says Stop.
+function dictation(mode) {
+  return exec("osascript", ["-e", "on run argv",
+    "-e", 'tell application "System Events" to tell process "Herdr"',
+    "-e", 'set e to menu "Edit" of menu bar item "Edit" of menu bar 1',
+    "-e", 'if name of (first menu item of e whose name contains "Dictation") starts with "Stop" then',
+    "-e", 'click (first menu item of e whose name contains "Dictation")',
+    "-e", "repeat 20 times",
+    "-e", "delay 0.1",
+    "-e", 'if name of (first menu item of e whose name contains "Dictation") does not start with "Stop" then exit repeat',
+    "-e", "end repeat",
+    "-e", 'if name of (first menu item of e whose name contains "Dictation") starts with "Stop" then return "stuck"',
+    "-e", "end if",
+    "-e", 'if item 1 of argv is "stop" then return "stopped"',
+    "-e", 'click (first menu item of e whose name contains "Dictation")',
+    "-e", 'return "started"',
+    "-e", "end tell", "-e", "end run", mode])
     .catch((err) => ({ code: 1, stderr: String(err), stdout: "" }));
 }
 
-// The Mac's dictation into the reply box: it's focused, then the dictation menu item chosen,
-// which stops it where it's on.
+// What went wrong with dictation (see dictation), if anything.
+function dictationTrouble(r, title) {
+  if (r.code !== 0) notify({ title, body: (r.stderr || r.stdout).trim().split("\n").pop() || `osascript exited ${r.code}`, level: "error" });
+  else if (r.stdout.trim() === "stuck") notify({ title: "Dictation is stuck on", body: "Herdr's Edit menu still says Stop Dictation after choosing it. Switch to another app and back, or restart Herdr, then try again.", level: "error" });
+}
+
+// The Mac's dictation into the reply box, focused for it; the microphone again stops it.
 function micButton(v, t, address) {
   return div().id(`mic-${address}`).size(30).flex_none().flex().items_center().justify_center().rounded(RADIUS)
     .cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Dictate (say \"make it so\" to send)")
     .on_click((_e, cx) => {
+      if (v.dictating.delete(address)) {
+        cx.notify();
+        cx.spawn(async () => dictationTrouble(await dictation("stop"), "Couldn't stop dictation"));
+        return;
+      }
       v.inputs.get(address)?.focus();
       v.dictating.add(address);
       cx.notify();
       cx.spawn(async (cx) => {
-        const r = await dictation("Dictation");
-        if (r.code === 0 && !/^stop/i.test(r.stdout.trim())) return;
+        const r = await dictation("start");
+        if (r.code === 0 && r.stdout.trim() === "started") return;
         v.dictating.delete(address);
         cx.notify();
-        if (r.code !== 0) notify({ title: "Couldn't start dictation", body: (r.stderr || r.stdout).trim().split("\n").pop() || `osascript exited ${r.code}`, level: "error" });
+        dictationTrouble(r, "Couldn't start dictation");
       });
     })
     .child(icon("mic", 16));
