@@ -5,7 +5,7 @@
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, terminals, focused, run, openOverlay, window, exec, layout } from "herdr";
-import { ICON, palette, alpha, icon, lead, tabTitle, subCount, helperCount, children, subStatus, stateOf, stateWithAsking, askingOf, reportOf, isUnread, markRead, childTitle, sampleStats, badges, cpuText, memText, SHOW } from "./kit.js";
+import { ICON, palette, alpha, icon, lead, tabTitle, subCount, helperCount, children, subStatus, stateOf, stateWithAsking, askingOf, reportOf, isUnread, markRead, childTitle, sampleStats, badges, cpuText, memText, SHOW, swarmingOf } from "./kit.js";
 import { showChat, showTabView, listenForView } from "./chat.js";
 
 const SECTIONS = [
@@ -251,6 +251,8 @@ function row(v, t, space, tab, all, ts, selected, pos) {
     .on_mouse_down("right", () => openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: tab.id, space: space.id } } }))
     .child(agentIcon(isAgent(tab, all) ? p : null, Boolean(p) && f?.pane === p.pane))
     .child(h_flex().w(14).flex_none().justify_center().items_center().child(statusMark(t, stateWithAsking(tab.status, p?.terminal, true, reportOf(p?.terminal, ts)))))
+    // A bee while its agent has a swarm going (see kit.js SWARMING), in the row's text color.
+    .when(swarmingOf(p?.terminal), (el) => el.child(icon("bee", 14)))
     .child(title(t, tabTitle(tab, all), Boolean(p?.terminal) && isUnread(tab.status, p.terminal, ts), kids > 0 && !open, kids))
     .children(helpers(t, tab.id, helperCount(p?.terminal, ts)))
     .children(stats(t, badges(v.stats?.[p?.terminal], SHOW.rowCpu, SHOW.rowMem), tab.id, v.stats?.[p?.terminal]))

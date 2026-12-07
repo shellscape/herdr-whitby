@@ -13,7 +13,7 @@
 import { div, svg, image, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView } from "gpui-base";
 import { hc, exec, home, layout, run, notify, window, terminals, panes, pickFolder, shared, setShared, nextCommand } from "herdr";
-import { palette, alpha, icon, stateOf, reportOf, children, subStatus, childTitle, paneTitle, ASKING, OPEN, seenStatus, MODEL, EFFORT, STATE, TERMINAL } from "./kit.js";
+import { palette, alpha, icon, stateOf, reportOf, children, subStatus, childTitle, paneTitle, ASKING, OPEN, seenStatus, MODEL, EFFORT, SWARMING, STATE, TERMINAL } from "./kit.js";
 import { current, shownIn } from "./header.js";
 import { KINDS, kindOf, unlisted, fromAgent } from "./chat-agents.js";
 import { readDialog, answerKeys, screenTail, readPalette, readQueue, isCompacting, readInput, readPanel, LINKS } from "./chat-screen.js";
@@ -356,6 +356,16 @@ function tick(v, cx) {
   shareAsking(v);
   shareOpen(v);
   shareModels(v);
+  shareSwarming(v);
+}
+
+// Shares the agents with a swarm going (not done), for the bee on their tab in the sidebar.
+// Writes only when that changes.
+function shareSwarming(v) {
+  const swarming = {};
+  for (const [address, feed] of v.feeds) if (feed.swarm && !feed.swarm.done) swarming[address] = true;
+  const key = (m) => Object.keys(m).sort().join(",");
+  if (key(swarming) !== key(shared(SWARMING) ?? {})) setShared(SWARMING, swarming);
 }
 
 // Shares the model each agent runs and its reasoning effort, as its session says, else as its

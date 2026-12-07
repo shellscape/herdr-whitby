@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 40 40">
+  <title>Bee</title>
+  <!-- The swarm's bee (bees/), side on, in one colour: wings, body and stripes, head and
+       feelers, moved down to the middle of the box. -->
+  <defs><clipPath id="body"><ellipse cx="17" cy="20.5" rx="11.5" ry="8.5"/></clipPath></defs>
+  <g transform="translate(0 2.4)">
+    <g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M19 13.2C14.6 14.6 9.2 14 6.2 11.6C3.8 9.6 5 6.8 8 6.8C11.6 6.8 16.6 9.6 19 13.2Z"/>
+      <path d="M20.8 13.2C19 10.2 19.8 7 22.6 6.2C25 5.6 26.4 7.6 25.6 9.8C24.8 11.8 23 13 20.8 13.2Z"/>
+      <path d="M27.6 14.2C28.4 10.6 29.6 8 31.4 6.6"/>
+      <path d="M30.6 14.6C32.4 11.6 34.6 9.8 37 9.2"/>
+      <path d="M5.6 19.6L2 21.2L5.8 22.6"/>
+      <ellipse cx="17" cy="20.5" rx="11.5" ry="8.5"/>
+    </g>
+    <path d="M11.2 11v20h3.6V11zM18.6 11v20h3.6V11z" fill="currentColor" clip-path="url(#body)"/>
+    <circle cx="30.8" cy="19.2" r="6" fill="currentColor"/>
+  </g>
+</svg>

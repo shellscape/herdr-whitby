@@ -205,6 +205,11 @@ export const MODEL = "whitby.model";
 // names it, "xhigh").
 export const EFFORT = "whitby.effort";
 
+// The agents with a swarm going (not done), as Whitby Chat reads it (address → true), so
+// the sidebar can put a bee on their tab.
+export const SWARMING = "whitby.swarming";
+export const swarmingOf = (address) => Boolean(address && (shared(SWARMING) ?? {})[address]);
+
 // An agent's state with what Whitby Chat read: an unreported question is "needs".
 export const stateWithAsking = (status, address, live = true, report = null) =>
   (!status && live && askingOf(address)) || stateOf(status, live, report);
