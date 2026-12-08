@@ -518,12 +518,14 @@ async function agySwarm(feed) {
   const groups = (Array.isArray(plan?.threads) ? plan.threads : []).map((g) => ({ title: String(g.title ?? ""), members: (Array.isArray(g.tasks) ? g.tasks : []).filter((n) => roster.members[n]) })).filter((g) => g.members.length);
   const order = [leader, ...groups.flatMap((g) => g.members), ...names];
   const planned = new Set(order.slice(0, order.length - names.length));
-  const shown = members.filter((m) => !m.stopped || planned.has(m.name) || !groups.length);
+  // A member stopped is gone, as its leader meant, unless the plan still lists it: also when
+  // the plan lists no one, as when the leader rewrote it empty or in a shape of its own.
+  const shown = members.filter((m) => !m.stopped || planned.has(m.name));
   shown.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
   return {
     dir: look.dir, leader, posts,
     // Done as the board says (its leader's "[done]"), or with every member but its leader stopped.
-    done: done || (shown.length > 1 && shown.every((m) => m.name === leader || m.stopped)), members: shown, groups, head: all.length ? all[all.length - 1].seq : 0,
+    done: done || (members.length > 1 && members.every((m) => m.name === leader || m.stopped)), members: shown, groups, head: all.length ? all[all.length - 1].seq : 0,
     title: String(roster.title ?? plan?.goal?.title ?? "Swarm"),
     goal: String(plan?.goal?.line ?? ""),
     tasks: plan?.tasks && typeof plan.tasks === "object" ? plan.tasks : {},
