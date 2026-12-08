@@ -1116,13 +1116,20 @@ async function closePanel(v, address, cx) {
 // message until a minute after that person's last key, longer than Herdr lets a mod's call
 // run (the call fails, and is tried again), then types the message after it. So it's taken
 // out first (ctrl+u takes a line's text, then its line break, as in stop), and put in the
-// reply box unless it's part of the message. Run in the agent's lane, after clearCommand.
+// reply box unless it's part of the message. hc takes text typed into one of the agent's
+// panels (a search in /mcp) for a draft as well, with nothing in its input to show for it:
+// one ctrl+u there, on the empty input, tells hc the draft is cleared. Run in the agent's
+// lane, after clearCommand.
 async function takeDraft(v, address, text) {
   const hint = KINDS[v.feeds.get(address)?.kind]?.emptyHint;
   if (!hint) return;
   const r = await hc(["read", address]).catch(() => null);
   const input = r?.code === 0 ? readInput(r.stdout) : null;
-  if (!input?.join("").trim() || (input.length === 1 && hint.test(input[0].trim()))) return;
+  if (!input) return;
+  if (!input.join("").trim() || (input.length === 1 && hint.test(input[0].trim()))) {
+    await hc(["keys", address, "ctrl+u"]).catch(() => {});
+    return;
+  }
   await hc(["keys", address, ...Array(input.length * 2).fill("ctrl+u")]).catch(() => {});
   const draft = input.join("\n").trim(), flat = (x) => x.replace(/\s+/g, "");
   const st = v.inputs.get(address);
