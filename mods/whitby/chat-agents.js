@@ -1036,6 +1036,10 @@ export const KINDS = {
     // What takes the messages it holds while at work in at once, as one ("alt+m to send
     // immediately"): what it was running goes on in the background.
     sendNow: ["alt+m"],
+    // A message to it stays in the chat till its conversation shows it, however long, and
+    // across a reload of the chat: one that didn't go in shows as not sent, with Retry (see
+    // unsent in chat.js).
+    keepUnsent: true,
     // Its conversation file doesn't name the model: the line under its input always does
     // ("auto · Gemini 4 Neon · high", with its tasks after, when it has some running).
     modelOnScreen: true,

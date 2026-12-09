@@ -63,6 +63,11 @@ const ANSWER_HOLD = 20_000;
 // as queued, if the agent hasn't taken it by then (see outgoing); and how many sent messages
 // a stop looks for in the agent's input (see stop).
 const HELD_AFTER = 1500, SENT_KEPT = 5;
+// How long an agent that keeps what it hasn't taken in the chat (KINDS' keepUnsent) is at its
+// prompt, after a message went in or after it last worked, with its session read since and
+// not showing the message, before the message shows as not sent (see unsent); the states
+// that are at its prompt; and the key those messages are saved under (see saveUnsent).
+const UNSENT_AFTER = 10_000, AT_PROMPT = new Set(["idle", "done", "error"]), UNSENT_KEY = "unsent";
 
 const ICON_LOADER = "mods/whitby/icons/loader-circle.svg";
 
@@ -168,6 +173,9 @@ export function initChat(v, cx) {
   // The last few messages each agent was sent (SENT_KEPT), by address, for a stop to give
   // back (see stop).
   v.sent = new Map();
+  // Messages to Antigravity its session didn't show yet when the chat last stopped (see
+  // saveUnsent).
+  restoreUnsent(v);
   // What each agent that's starting or asking shows on its screen ({ dialog, tail }), the
   // ones being answered now, and the ones whose free-text option you picked: the composer
   // types your answer into that field.
@@ -353,6 +361,13 @@ function tick(v, cx) {
   if (front && fx?.some((f) => swarmPhase(f, now) !== f.drawn)) cx.notify();
   // A message the agent holds shows as queued once its time comes (see outgoing).
   if (front && shown && (v.pending.get(shown) ?? []).some((m) => m.held && !m.heldShown && now - m.at >= HELD_AFTER)) cx.notify();
+  // When each agent with messages to Antigravity on their way was last away from its prompt,
+  // and one of the shown agent's shows as not sent once it is (see unsent).
+  for (const [address, ms] of v.pending) {
+    if (ms.some((m) => m.keep) && !AT_PROMPT.has(liveState(address))) for (const m of ms) m.busyAt = now;
+  }
+  if (front && shown && (v.pending.get(shown) ?? []).some((m) => !m.unsent && unsent(v, shown, m))) cx.notify();
+  saveUnsent(v);
   shareAsking(v);
   shareOpen(v);
   shareModels(v);
@@ -765,7 +780,7 @@ function send(v, address, text, cx) {
   }
   startFresh(v, address, text);
   const q = v.queue.get(address) ?? [];
-  q.push({ text, at: Date.now(), tries: 0 });
+  q.push({ text, at: Date.now(), tries: 0, keep: Boolean(KINDS[v.feeds.get(address)?.kind]?.keepUnsent) });
   v.queue.set(address, q);
   v.lift = 0;
   flush(v, address, cx);
@@ -778,7 +793,8 @@ const COMMAND = /^\/[A-Za-z][\w:-]*(\s|$)/;
 // Types the queued messages into the agent's terminal, oldest first, as if you had, while
 // it's ready (READY): never into one of its dialogs. `hc send --if` (idle or working only)
 // refuses if its state changed on the way; the message then waits for the next try, three
-// at most, and after the third it's back in the reply box. One that went in while the
+// at most, and after the third it's back in the reply box (or, to an agent that keeps what
+// it hasn't taken, stays in the chat as not sent: see unsent). One that went in while the
 // agent was at work (as hc says) is one it may hold until it's ready for it (see outgoing).
 function flush(v, address, cx) {
   const q = v.queue.get(address);
@@ -816,9 +832,13 @@ function flush(v, address, cx) {
       if (r.code !== 0 && ++m.tries < 3) break;
       q.shift();
       if (r.code !== 0) {
+        notify({ title: "Couldn't send the message", body: (r.stderr || r.stdout).trim().split("\n").pop() || `hc send exited ${r.code}`, level: "error" });
+        if (m.keep) {
+          v.pending.set(address, [...(v.pending.get(address) ?? []), { text: m.text, at: m.at, keep: true, failed: true }]);
+          continue;
+        }
         const st = v.inputs.get(address);
         if (st && !st.value()) { setText(st, m.text); v.typed.set(address, m.text); }
-        notify({ title: "Couldn't send the message", body: (r.stderr || r.stdout).trim().split("\n").pop() || `hc send exited ${r.code}`, level: "error" });
         continue;
       }
       // A command (/new, /model opus) never shows in the session as a message from you: the
@@ -828,7 +848,7 @@ function flush(v, address, cx) {
         let took = state;
         try { took = JSON.parse(r.stdout).status ?? state; } catch {}
         const sent = v.pending.get(address) ?? [];
-        sent.push({ text: m.text, at: Date.now(), held: took === "working" });
+        sent.push({ text: m.text, at: Date.now(), held: took === "working", keep: m.keep });
         v.pending.set(address, sent);
       }
       v.sent.set(address, [...(v.sent.get(address) ?? []), m.text].slice(-SENT_KEPT));
@@ -1311,8 +1331,9 @@ function inline(t, id, text, o = {}) {
 }
 
 // Your messages: Whitby blue, on the right, selectable as the agent's replies are. Faded
-// while on their way, with a line under one that's queued (and what you can do about it).
-function userMessage(t, it, faded, caption, action) {
+// while on their way, with a line under one that's queued (and what you can do about it),
+// or, in the warning color with a warning mark, one that wasn't sent.
+function userMessage(t, it, faded, caption, action, warn) {
   // Capped at 80% of the column, so long messages wrap rather than run off the left. A text
   // view in white on the blue takes its links and code from the white.
   const key = `user-md-${it.at ?? 0}-${it.text.length}`;
@@ -1320,8 +1341,8 @@ function userMessage(t, it, faded, caption, action) {
     .child(div().max_w("80%").min_w(0).px(14).py(9).rounded(RADIUS).bg(t.solid).opacity(faded ? 0.55 : 1)
       .child(TextView.markdown(key, asMarkdown(fromAgent(it.text.trim()))).selectable(true)
         .text_color(t.solid_foreground).text_size(13.5).line_height("20px")))
-    .when(Boolean(caption), (el) => el.child(h_flex().gap(4).items_center().text_size(10.5).text_color(t.muted)
-      .child(icon("clock", 11))
+    .when(Boolean(caption), (el) => el.child(h_flex().gap(4).items_center().text_size(10.5).text_color(warn ?? t.muted)
+      .child(icon(warn ? "circle-alert" : "clock", 11))
       .child(div().child(caption))
       .when(Boolean(action), (row) => row
         .child(div().child("·"))
@@ -2080,11 +2101,13 @@ function outgoing(v, t, address, feed, name, kind) {
   const now = Date.now();
   // It has landed once the session has a message from you with its words in it (spacing
   // aside, wherever the agent put them). One the agent holds while it works stays until it
-  // takes it in, however long that is, and a minute after it stops working.
+  // takes it in, however long that is, and a minute after it stops working. One to an agent
+  // that keeps what it hasn't taken (Antigravity) stays till it lands, however long, and
+  // shows as not sent, with Retry, once it is (see unsent).
   const words = (x) => x.replace(/\s+/g, " ").trim();
   const sent = (v.pending.get(address) ?? []).filter((m) => {
     if (working) m.workAt = now;
-    return now - Math.max(m.at, m.workAt ?? 0) < 60_000
+    return (m.keep || now - Math.max(m.at, m.workAt ?? 0) < 60_000)
       && !feed?.items.some((it) => it.kind === "user" && it.at >= m.at - 5000 && words(it.text).includes(words(m.text).slice(0, 40)));
   });
   v.pending.set(address, sent);
@@ -2096,9 +2119,67 @@ function outgoing(v, t, address, feed, name, kind) {
   const rows = KINDS[kind].queue ? v.agentQueues.get(address)?.rows ?? [] : [];
   const listed = (m) => rows.some((r) => words(r.text).includes(words(m.text.split("\n")[0]).slice(0, 30)));
   return [
-    ...sent.filter((m) => !(working && listed(m))).map((m) => (held(m) ? userMessage(t, m, true, ...line(m)) : userMessage(t, m))),
+    ...sent.filter((m) => !(working && listed(m))).map((m) => (unsent(v, address, m)
+      ? userMessage(t, m, true, "Not sent", { label: "Retry", run: (cx) => retry(v, address, m, cx) }, t.word.error)
+      : held(m) ? userMessage(t, m, true, ...line(m)) : userMessage(t, m))),
     ...queued.map((m) => (ready ? userMessage(t, m) : userMessage(t, m, true, `Queued until ${name} is ready`))),
   ];
+}
+
+// Whether a message to an agent that keeps what it hasn't taken in the chat (KINDS'
+// keepUnsent) wasn't sent: hc couldn't send it, or the agent has been at its prompt for
+// UNSENT_AFTER since it went in, or since the agent was last away from its prompt (busyAt,
+// see tick), and its session, read since, doesn't have it. At work, the agent may hold it
+// till its step ends. Once not sent it stays so, till its session shows it (see outgoing)
+// or you retry it.
+function unsent(v, address, m) {
+  if (m.failed || m.unsent) return true;
+  const feed = v.feeds.get(address);
+  if (!m.keep || !feed?.loaded || !AT_PROMPT.has(liveState(address))) return false;
+  return (m.unsent = feed.readAt - Math.max(m.at, m.busyAt ?? 0) >= UNSENT_AFTER);
+}
+
+// Retry on a message that wasn't sent: it goes again as one you just sent does (see send),
+// its words taken out of the agent's input first if they're there (see takeDraft).
+function retry(v, address, m, cx) {
+  v.pending.set(address, (v.pending.get(address) ?? []).filter((x) => x !== m));
+  const q = v.queue.get(address) ?? [];
+  q.push({ text: m.text, at: Date.now(), tries: 0, keep: true });
+  v.queue.set(address, q);
+  flush(v, address, cx);
+  cx.notify();
+}
+
+// Messages to an agent that keeps what it hasn't taken (Antigravity), its session not showing
+// them yet (on their way, not sent, or queued), saved as they change, so reloading the chat
+// (installing it, say) loses none. They come back as gone in, never to go again by
+// themselves: one going in as the chat stopped may have gone. A queued one, which may not
+// have, comes back as not sent. Each then lands or shows as not sent (see unsent). A day
+// on, one is let go: the agent it was for is long gone.
+function saveUnsent(v) {
+  const out = {};
+  for (const address of new Set([...v.pending.keys(), ...v.queue.keys()])) {
+    const ms = [
+      ...(v.pending.get(address) ?? []).filter((m) => m.keep).map((m) => ({ text: m.text, at: m.at, failed: Boolean(m.failed) })),
+      ...(v.queue.get(address) ?? []).filter((m) => m.keep && !COMMAND.test(m.text)).map((m) => ({ text: m.text, at: m.at, failed: true })),
+    ];
+    if (ms.length) out[address] = ms;
+  }
+  const json = JSON.stringify(out);
+  if (json === v.unsentSaved) return;
+  v.unsentSaved = json;
+  try { localStorage.setItem(UNSENT_KEY, json); } catch {}
+}
+
+function restoreUnsent(v) {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(UNSENT_KEY) ?? "null"); } catch {}
+  const now = Date.now();
+  for (const [address, ms] of Object.entries(saved && typeof saved === "object" ? saved : {})) {
+    const back = (Array.isArray(ms) ? ms : []).filter((m) => typeof m?.text === "string" && now - Number(m.at) < 86_400_000)
+      .map((m) => ({ text: m.text, at: Number(m.at), keep: true, failed: Boolean(m.failed) }));
+    if (back.length) v.pending.set(address, back);
+  }
 }
 
 // The agent loading: a spinner and a line, in the middle.
