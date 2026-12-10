@@ -269,7 +269,7 @@ function bytes(s) {
 }
 
 function newFeed(kind) {
-  return { kind, path: null, startedAt: 0, stale: null, freshAt: 0, foundAt: 0, readAt: 0, offset: 0, items: [], tools: new Map(), work: new Map(), agents: new Map(), agentsAt: 0, effortAt: 0, screenAt: 0, reading: false, readStart: 0, loaded: false, cut: false, compacting: false, swarm: null, swarmAt: 0, swarmKey: "", swarmLook: null, swarmSeen: null, swarmFx: [] };
+  return { kind, path: null, startedAt: 0, stale: null, freshAt: 0, foundAt: 0, readAt: 0, offset: 0, items: [], tools: new Map(), work: new Map(), agents: new Map(), agentsAt: 0, effortAt: 0, screenAt: 0, reading: false, readStart: 0, loaded: false, cut: false, compacting: false, moved: false, swarm: null, swarmAt: 0, swarmKey: "", swarmLook: null, swarmSeen: null, swarmFx: [] };
 }
 
 // Every chat agent in the window: each pane's, and a sub-agent shown in one.
@@ -308,7 +308,7 @@ function tick(v, cx) {
     if (!feed || feed.kind !== a.kind) {
       feed = carried(v, a) ?? newFeed(a.kind);
       v.feeds.set(a.address, feed);
-      if (v.moved?.feed === feed) v.moved = null;
+      if (v.moved?.feed === feed) { v.moved = null; feed.moved = true; }
     }
     if (front && a.address === shown && KINDS[a.kind].queue) {
       const q = v.agentQueues.get(a.address);
@@ -553,12 +553,22 @@ function refresh(v, feed, address, cx) {
       if (!feed.path || Date.now() - feed.foundAt > REFIND) {
         const info = JSON.parse((await hc(["get", address, "--json"])).stdout);
         let path = await KINDS[feed.kind].find(info).catch(() => null);
+        // An agent moved to another folder (see move) goes on in its conversation, though its
+        // CLI may not say so yet: Antigravity names its conversation only from your first
+        // message there.
+        if (feed.moved) { if (path) feed.moved = false; else path = feed.path; }
         // After /new or /clear, the old session until the new one shows (see startFresh).
         if (feed.stale && path === feed.stale && Date.now() - feed.freshAt < FRESH_WAIT) path = null;
-        // A restarted agent (resumed) is read again, for what went with its last process.
+        // A restarted agent (resumed, or moved) is read again, for what went with its last
+        // process: in the same conversation, what the chat shows stays till that's done.
         const startedAt = (await KINDS[feed.kind].started?.(info).catch(() => 0)) ?? 0;
         if (path !== feed.path || startedAt !== feed.startedAt) {
-          Object.assign(feed, newFeed(feed.kind), { path, startedAt, reading: true, readStart: feed.readStart });
+          const fresh = Object.assign(newFeed(feed.kind), { path, startedAt, moved: feed.moved });
+          if (path && path === feed.path && feed.loaded) {
+            await read(fresh);
+            fresh.loaded = true;
+          }
+          Object.assign(feed, fresh, { reading: true, readStart: feed.readStart });
           changed = true;
         }
         feed.foundAt = Date.now();
